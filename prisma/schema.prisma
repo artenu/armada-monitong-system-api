@@ -88,7 +88,8 @@ model Order {
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)
 
-  createdBy User? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdBy User?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  invoices  Invoice[]
 
   @@index([status])
   @@index([customer])
@@ -169,4 +170,72 @@ model AuditLog {
 
   @@index([entity, entityId])
   @@map("audit_logs")
+}
+
+/// Invoice. Satu order bisa punya beberapa invoice ke pihak berbeda
+/// (mis. kapal CEP: bongkar muat ke PTB, fender & mooring ke ZADIN, RKBM & PPJK ke AMP).
+/// Nominal memakai Decimal; PPN, PPh 23 dan total dihitung backend (invoice-math.ts).
+model Invoice {
+  id           String    @id @default(uuid()) @db.Uuid
+  /// Nomor invoice diinput manual oleh Finance (keputusan manajemen), mis. 040/29062026/PTB/GSB
+  invoiceNo    String    @map("invoice_no")
+  /// lower(trim(invoiceNo)) untuk keunikan tanpa beda huruf besar/kecil.
+  /// Invoice yang dibatalkan diberi akhiran agar nomornya bisa dipakai lagi.
+  invoiceNoKey String    @unique @map("invoice_no_key")
+  orderId      String    @map("order_id") @db.Uuid
+  /// Pihak yang ditagih (Bill To)
+  billTo       String    @map("bill_to")
+  /// Terkirim | Diterima | Lunas | Batal
+  status       String
+  invoiceDate  DateTime  @map("invoice_date") @db.Date
+  dueDate      DateTime? @map("due_date") @db.Date
+  currency     String    @default("IDR")
+  subtotal     Decimal   @db.Decimal(18, 2)
+  discount     Decimal   @default(0) @db.Decimal(18, 2)
+  ppnRate      Decimal   @default(11) @map("ppn_rate") @db.Decimal(5, 2)
+  ppnAmount    Decimal   @map("ppn_amount") @db.Decimal(18, 2)
+  includePph23 Boolean   @default(false) @map("include_pph23")
+  pph23Amount  Decimal   @default(0) @map("pph23_amount") @db.Decimal(18, 2)
+  /// subtotal - diskon + PPN - PPh 23
+  totalJasa    Decimal   @map("total_jasa") @db.Decimal(18, 2)
+  /// PNBP reimbursement (ditagih terpisah / debit note)
+  pnbpAmount   Decimal   @default(0) @map("pnbp_amount") @db.Decimal(18, 2)
+  /// totalJasa + PNBP
+  grandTotal   Decimal   @map("grand_total") @db.Decimal(18, 2)
+  sentDate     DateTime? @map("sent_date") @db.Date
+  receivedDate DateTime? @map("received_date") @db.Date
+  paymentDate  DateTime? @map("payment_date") @db.Date
+  paymentNotes String?   @map("payment_notes")
+  cancelledAt  DateTime? @map("cancelled_at") @db.Timestamptz(3)
+  cancelReason String?   @map("cancel_reason")
+  /// Field tambahan dari form (no debit note, kurs, dokumen invoice, dll.)
+  data         Json
+  createdById  String?   @map("created_by_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  order Order         @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  items InvoiceItem[]
+
+  @@index([orderId])
+  @@index([status])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id          String  @id @default(uuid()) @db.Uuid
+  invoiceId   String  @map("invoice_id") @db.Uuid
+  position    Int
+  /// Kode item (1001 Jasa Bongkar Muat, 1002 Jasa Mooring, 1003 Jasa Fender, ...)
+  itemCode    String? @map("item_code")
+  description String
+  qty         Decimal @db.Decimal(18, 4)
+  unit        String?
+  unitPrice   Decimal @map("unit_price") @db.Decimal(18, 4)
+  amount      Decimal @db.Decimal(18, 2)
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("invoice_items")
 }

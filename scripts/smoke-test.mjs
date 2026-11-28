@@ -301,15 +301,30 @@ const invoice = await call('POST', `/billing/orders/${orderId}/invoice`, {
     invoiceDate: '2026-11-27',
     dueDate: '2026-12-27',
     ratePerTon: 11000,
-    ppnAmount: 1000,
-    totalInvoice: 83000000,
+    subtotalJasa: 761139750,
+    includePph23: true,
+    ppnAmount: 83725373, // hitungan browser (Math.round); server membulatkan ke bawah
+    totalPnbpReimbursement: 1000000,
+    totalInvoice: 830642328,
   },
 });
 check(
-  'invoice -> Terkirim + sentDate',
+  'invoice (form lama) -> Terkirim + sentDate',
   invoice.json?.data?.status === 'Terkirim' &&
     /^\d{4}-\d{2}-\d{2}$/.test(invoice.json.data.sentDate),
   JSON.stringify(invoice.json),
+);
+check(
+  'PPN, PPh 23 & total dihitung server (sama dengan invoice asli)',
+  invoice.json?.data?.ppnAmount === 83725372 &&
+    invoice.json.data.pph23Amount === 15222795 &&
+    invoice.json.data.totalInvoice === 829642327 + 1000000 &&
+    invoice.json.data.invoices?.length === 1,
+  JSON.stringify({
+    ppn: invoice.json?.data?.ppnAmount,
+    pph: invoice.json?.data?.pph23Amount,
+    total: invoice.json?.data?.totalInvoice,
+  }),
 );
 const recv = await call('PATCH', `/billing/orders/${orderId}/received`, {
   token: acc.token,
@@ -335,6 +350,159 @@ check(
   final.json.data.invoiceNo === 'INV/2026/11/001' &&
     final.json.data.sofDocName === 'sof.pdf' &&
     final.json.data.fieldBaruDariFrontend?.contoh === true,
+);
+
+console.log('\n[Invoice multi-pihak]');
+// Satu kapal ditagih ke 2 pihak: bongkar muat ke PTB, fender ke ZADIN
+const mo = await call('POST', '/orders', {
+  token: sales.token,
+  body: {
+    customer: 'PT CEP',
+    service: 'LAYANAN PBM',
+    vessel: 'MV. EVER SUCCESS',
+  },
+});
+const moId = mo.json.data.id;
+await call('POST', `/orders/${moId}/send-to-ops`, { token: sales.token });
+await call('POST', `/operational/orders/${moId}/complete`, {
+  token: ops.token,
+  body: { completeDate: '2026-11-28', finalDsr: 56500 },
+});
+const invPtb = await call('POST', `/billing/orders/${moId}/invoices`, {
+  token: acc.token,
+  body: {
+    invoiceNo: '040/29062026/PTB/GSB',
+    invoiceDate: '2026-11-28',
+    dueDate: '2026-12-28',
+    billTo: 'PT BUP PTB',
+    includePph23: true,
+    noDebitNote: 'DN-UJI',
+    items: [
+      {
+        itemCode: '1001',
+        description: 'Jasa Bongkar Muat MV Ever Success',
+        qty: 56500,
+        unit: 'MT',
+        unitPrice: 13471.5,
+      },
+    ],
+  },
+});
+check(
+  'invoice ke PTB: total sama dengan invoice asli (829.642.327)',
+  invPtb.status === 201 &&
+    invPtb.json.data.totalJasa === 829642327 &&
+    invPtb.json.data.items.length === 1 &&
+    invPtb.json.data.noDebitNote === 'DN-UJI',
+  JSON.stringify(invPtb.json),
+);
+const dupNo = await call('POST', `/billing/orders/${moId}/invoices`, {
+  token: acc.token,
+  body: {
+    invoiceNo: ' 040/29062026/ptb/gsb ',
+    invoiceDate: '2026-11-28',
+    subtotal: 1000,
+  },
+});
+check(
+  'nomor invoice dobel (beda huruf/spasi) -> 409 + errors.invoiceNo',
+  dupNo.status === 409 && dupNo.json.errors?.[0]?.field === 'invoiceNo',
+  JSON.stringify(dupNo.json),
+);
+const chk = await call(
+  'GET',
+  `/billing/invoices/check-number?invoiceNo=${encodeURIComponent('040/29062026/PTB/GSB')}`,
+  { token: acc.token },
+);
+check('cek nomor invoice: sudah dipakai', chk.json?.data?.available === false);
+const noAmount = await call('POST', `/billing/orders/${moId}/invoices`, {
+  token: acc.token,
+  body: { invoiceNo: 'TANPA-NOMINAL', invoiceDate: '2026-11-28' },
+});
+check('invoice tanpa item/subtotal -> 422', noAmount.status === 422);
+const invZma = await call('POST', `/billing/orders/${moId}/invoices`, {
+  token: acc.token,
+  body: {
+    invoiceNo: '025/29062026/ZMA/GSB',
+    invoiceDate: '2026-11-28',
+    billTo: 'PT ZADIN',
+    includePph23: true,
+    items: [
+      {
+        itemCode: '1003',
+        description: 'Jasa Fender',
+        qty: 56500,
+        unit: 'MT',
+        unitPrice: 500,
+      },
+    ],
+  },
+});
+check(
+  'invoice ke ZADIN: total 30.792.500',
+  invZma.json?.data?.totalJasa === 30792500,
+);
+let moOrder = (await call('GET', `/orders/${moId}`, { token: acc.token })).json
+  .data;
+check(
+  'order punya 2 invoice, status Terkirim, total gabungan',
+  moOrder.status === 'Terkirim' &&
+    moOrder.invoices?.length === 2 &&
+    moOrder.totalInvoice === 829642327 + 30792500,
+  JSON.stringify({
+    s: moOrder.status,
+    n: moOrder.invoices?.length,
+    t: moOrder.totalInvoice,
+  }),
+);
+await call('POST', `/billing/invoices/${invPtb.json.data.id}/payment`, {
+  token: acc.token,
+  body: { paymentDate: '2026-12-01' },
+});
+moOrder = (await call('GET', `/orders/${moId}`, { token: acc.token })).json
+  .data;
+check(
+  '1 dari 2 invoice lunas -> order tetap Terkirim',
+  moOrder.status === 'Terkirim',
+);
+const cancelZma = await call(
+  'POST',
+  `/billing/invoices/${invZma.json.data.id}/cancel`,
+  {
+    token: acc.token,
+    body: { reason: 'Salah nomor' },
+  },
+);
+moOrder = (await call('GET', `/orders/${moId}`, { token: acc.token })).json
+  .data;
+check(
+  'invoice ZADIN dibatalkan -> sisa 1 invoice lunas -> order Lunas',
+  cancelZma.json?.data?.status === 'Batal' && moOrder.status === 'Lunas',
+  JSON.stringify({ c: cancelZma.json?.data?.status, s: moOrder.status }),
+);
+const reuseNo = await call('POST', `/billing/orders/${moId}/invoices`, {
+  token: acc.token,
+  body: {
+    invoiceNo: '025/29062026/ZMA/GSB',
+    invoiceDate: '2026-11-28',
+    billTo: 'PT ZADIN',
+    subtotal: 28250000,
+    includePph23: true,
+  },
+});
+check(
+  'nomor dari invoice batal bisa dipakai lagi',
+  reuseNo.status === 201,
+  JSON.stringify(reuseNo.json),
+);
+const salesInv = await call('GET', '/billing/invoices', { token: sales.token });
+check('sales tidak bisa akses invoice -> 403', salesInv.status === 403);
+const invList = await call('GET', `/billing/invoices?orderNo=${moId}`, {
+  token: acc.token,
+});
+check(
+  'daftar invoice per order (termasuk yang batal)',
+  invList.json?.data?.length === 3,
 );
 
 console.log('\n[Refresh token]');
