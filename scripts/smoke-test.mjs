@@ -725,6 +725,61 @@ check(
     rkbmMbDone.json.data.loadingEndDate === '2026-11-30',
   JSON.stringify(rkbmMbDone.json),
 );
+// Rincian armada per baris (fleetPairs) & RKBM tanpa vessel dengan POD jetty
+const fleetPairs = [
+  {
+    tugBoat: 'TB. HARMONY XIX',
+    barge: 'BG. LINTAS SAMUDERA 139',
+    tonnage: 7600,
+  },
+  {
+    tugBoat: 'TB. HARMONY III',
+    barge: 'BG. LINTAS SAMUDERA 150',
+    tonnage: 7600,
+  },
+];
+// JSONB tidak menjaga urutan key objek: bandingkan isi per baris
+const samePairs = (a) =>
+  Array.isArray(a) &&
+  a.length === fleetPairs.length &&
+  a.every(
+    (p, i) =>
+      p.tugBoat === fleetPairs[i].tugBoat &&
+      p.barge === fleetPairs[i].barge &&
+      p.tonnage === fleetPairs[i].tonnage,
+  );
+const fpOrder = await call('POST', '/orders', {
+  token: sales.token,
+  body: {
+    customer: 'PT ADP',
+    endUser: 'PT ADP',
+    service: 'LAYANAN RKBM MUAT/BONGKAR/MUAT & BONGKAR',
+    pol: 'Muara Berau',
+    pod: 'Jetty ADP (Kutai Lama)',
+    polJettyType: 'Private',
+    tugBoat: 'TB. HARMONY XIX, TB. HARMONY III',
+    bargeNomination: 'BG. LINTAS SAMUDERA 139, BG. LINTAS SAMUDERA 150',
+    estimatedTonnage: 15200,
+    fleetPairs,
+  },
+});
+check(
+  'RKBM tanpa vessel, POD jetty, fleetPairs per baris tersimpan',
+  fpOrder.status === 201 &&
+    fpOrder.json.data.vessel === undefined &&
+    samePairs(fpOrder.json.data.fleetPairs),
+  JSON.stringify(fpOrder.json),
+);
+const fpId = fpOrder.json.data.id;
+await call('POST', `/orders/${fpId}/send-to-ops`, { token: sales.token });
+const fpOps = await call('PUT', `/operational/orders/${fpId}`, {
+  token: ops.token,
+  body: { position: 'Jetty ADP', positionUpdatedAt: '2026-11-30T10:00' },
+});
+check(
+  'update operasional tidak menimpa fleetPairs',
+  fpOps.status === 200 && samePairs(fpOps.json.data.fleetPairs),
+);
 
 console.log('\n[Quick add master dari form order]');
 const qa = await call('POST', '/master/vessel', {
