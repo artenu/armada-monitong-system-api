@@ -609,6 +609,123 @@ await call('DELETE', `/master/pnbp-rates/${newPnbp.json.data.id}`, {
   token: admin.token,
 });
 
+console.log('\n[Sinkron FE 28-30 Nov]');
+const usdRate = await call('POST', '/master/contract-rates', {
+  token: admin.token,
+  body: {
+    customerName: 'PT UJI USD',
+    customerId: 'USD',
+    service: 'LAYANAN PBM',
+    location: 'Semua Lokasi',
+    currency: 'USD',
+    usdExchangeRate: 16300,
+    pbmRatePerTon: 0.75,
+    pbmEksporUsdPerTon: 0.75,
+    locationRates: [
+      {
+        id: 'LOC-1',
+        location: 'Muara Berau',
+        currency: 'USD',
+        pbmRatePerTon: 0.8,
+      },
+    ],
+  },
+});
+check(
+  'tarif kontrak USD + kurs + locationRates tersimpan',
+  usdRate.status === 200 &&
+    usdRate.json.data.currency === 'USD' &&
+    usdRate.json.data.usdExchangeRate === 16300 &&
+    usdRate.json.data.locationRates?.[0]?.pbmRatePerTon === 0.8,
+  JSON.stringify(usdRate.json),
+);
+await call('DELETE', `/master/contract-rates/${usdRate.json.data.id}`, {
+  token: admin.token,
+});
+const badCurrency = await call('POST', '/master/contract-rates', {
+  token: admin.token,
+  body: { customerName: 'PT UJI', currency: 'usd' },
+});
+check('mata uang selain IDR/USD -> 422', badCurrency.status === 422);
+const badLocCurrency = await call('POST', '/master/contract-rates', {
+  token: admin.token,
+  body: {
+    customerName: 'PT UJI',
+    locationRates: [{ location: 'Muara Jawa', currency: 'EUR' }],
+  },
+});
+check(
+  'mata uang di locationRates divalidasi -> 422',
+  badLocCurrency.status === 422 &&
+    JSON.stringify(badLocCurrency.json.errors).includes('currency'),
+  JSON.stringify(badLocCurrency.json),
+);
+const badKurs = await call('POST', '/master/contract-rates', {
+  token: admin.token,
+  body: { customerName: 'PT UJI', currency: 'USD', usdExchangeRate: 0 },
+});
+check('kurs USD 0 -> 422', badKurs.status === 422);
+const pbmOrder = await call('POST', '/orders', {
+  token: sales.token,
+  body: {
+    customer: 'PT CEP',
+    endUser: 'PT CEP',
+    service: 'LAYANAN PBM',
+    pol: 'Jetty CEP',
+    pod: 'Jetty CEP',
+    kegiatanLokasi: 'Jetty CEP',
+    dropPoint: 'Jetty CEP',
+    polJettyType: 'Private',
+  },
+});
+check(
+  'order PBM dengan POL = POD = lokasi kegiatan diterima',
+  pbmOrder.status === 201 &&
+    pbmOrder.json.data.pod === 'Jetty CEP' &&
+    pbmOrder.json.data.polJettyType === 'Private',
+);
+const fmOrder = await call('POST', '/orders', {
+  token: sales.token,
+  body: {
+    customer: 'PT ZADIN',
+    service: 'LAYANAN JASA FENDER & MOORING',
+    bargeNomination: '-',
+  },
+});
+check(
+  'order Fender & Mooring tanpa tug boat, barge "-" diterima',
+  fmOrder.status === 201 &&
+    fmOrder.json.data.bargeNomination === '-' &&
+    fmOrder.json.data.tugBoat === undefined,
+);
+const rkbmMb = await call('POST', '/orders', {
+  token: sales.token,
+  body: {
+    customer: 'PT ADP',
+    service: 'LAYANAN RKBM MUAT/BONGKAR/MUAT & BONGKAR',
+    rkbmType: 'Muat / Bongkar',
+  },
+});
+await call('POST', `/orders/${rkbmMb.json.data.id}/send-to-ops`, {
+  token: sales.token,
+});
+const rkbmMbDone = await call(
+  'POST',
+  `/operational/orders/${rkbmMb.json.data.id}/complete`,
+  {
+    token: ops.token,
+    body: { completeDate: '2026-11-30', finalDsr: 7500, isBongkar: false },
+  },
+);
+check(
+  'rkbmType "Muat / Bongkar" diterima sampai Siap Ditagihkan',
+  rkbmMb.status === 201 &&
+    rkbmMbDone.json?.data?.rkbmType === 'Muat / Bongkar' &&
+    rkbmMbDone.json.data.status === 'Siap Ditagihkan' &&
+    rkbmMbDone.json.data.loadingEndDate === '2026-11-30',
+  JSON.stringify(rkbmMbDone.json),
+);
+
 console.log('\n[Quick add master dari form order]');
 const qa = await call('POST', '/master/vessel', {
   token: sales.token,

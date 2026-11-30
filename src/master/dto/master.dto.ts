@@ -1,4 +1,6 @@
+import { Type } from 'class-transformer';
 import {
+  IsArray,
   IsIn,
   IsNumber,
   IsOptional,
@@ -6,10 +8,24 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
 
 const STATUSES = ['Aktif', 'Nonaktif'];
 const statusMessage = 'Status harus Aktif atau Nonaktif';
+/** Frontend membandingkan persis dengan "USD"; nilai lain dianggap Rupiah dan bisa salah hitung */
+const CURRENCIES = ['IDR', 'USD'];
+const currencyMessage = 'Mata uang harus IDR atau USD';
+
+/** Variasi tarif per lokasi di dalam tarif kontrak; field tarif lain disimpan apa adanya */
+export class ContractLocationRateCoreDto {
+  @IsString({ message: 'Lokasi wajib diisi' })
+  location!: string;
+
+  @IsOptional()
+  @IsIn(CURRENCIES, { message: currencyMessage })
+  currency?: string;
+}
 
 /** Field inti master item; field lain (NPWP, PIC, dll) tetap disimpan apa adanya */
 export class MasterItemCoreDto {
@@ -58,6 +74,21 @@ export class ContractRateCoreDto {
   @IsOptional()
   @IsIn(STATUSES, { message: statusMessage })
   status?: string;
+
+  @IsOptional()
+  @IsIn(CURRENCIES, { message: currencyMessage })
+  currency?: string;
+
+  @IsOptional()
+  @IsNumber({}, { message: 'Kurs USD harus berupa angka' })
+  @Min(1, { message: 'Kurs USD harus lebih dari 0' })
+  usdExchangeRate?: number;
+
+  @IsOptional()
+  @IsArray({ message: 'Tarif per lokasi harus berupa daftar' })
+  @ValidateNested({ each: true })
+  @Type(() => ContractLocationRateCoreDto)
+  locationRates?: ContractLocationRateCoreDto[];
 }
 
 export class PnbpRateCoreDto {
