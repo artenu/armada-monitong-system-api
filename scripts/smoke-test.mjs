@@ -798,6 +798,67 @@ check(
     usdRate.json.data.locationRates?.[0]?.pbmRatePerTon === 0.8,
   JSON.stringify(usdRate.json),
 );
+
+console.log('\n[Kontrak per End Customer]');
+const rkbm = 'LAYANAN RKBM MUAT/BONGKAR/MUAT & BONGKAR';
+const ecBody = (endCustomer, extra = {}) => ({
+  customerName: 'PT UJI EC',
+  customerId: 'UJIEC',
+  service: rkbm,
+  location: 'Jetty CEP',
+  endCustomer,
+  rkbmMuatPerTon: 250,
+  ...extra,
+});
+const ecA = await call('POST', '/master/contract-rates', {
+  token: admin.token,
+  body: ecBody('PT KS'),
+});
+const ecB = await call('POST', '/master/contract-rates', {
+  token: admin.token,
+  body: ecBody('PT MP'),
+});
+check(
+  'satu customer, 2 kontrak RKBM lokasi sama dengan End Customer berbeda -> boleh',
+  ecA.status === 200 && ecB.status === 200,
+  JSON.stringify([ecA.json, ecB.json]),
+);
+const ecDup = await call('POST', '/master/contract-rates', {
+  token: admin.token,
+  body: ecBody(' pt ks ', { location: 'Semua Lokasi' }),
+});
+check(
+  'kontrak aktif kedua dengan Customer+Layanan+End Customer sama & lokasi bertumpuk -> 409',
+  ecDup.status === 409 &&
+    String(ecDup.json.message).includes(ecA.json.data?.id),
+  JSON.stringify(ecDup.json),
+);
+const ecInactive = await call('POST', '/master/contract-rates', {
+  token: admin.token,
+  body: ecBody('PT KS', { status: 'Nonaktif' }),
+});
+check(
+  'kontrak duplikat berstatus Nonaktif boleh disimpan',
+  ecInactive.status === 200,
+  JSON.stringify(ecInactive.json),
+);
+const ecEdit = await call('POST', '/master/contract-rates', {
+  token: admin.token,
+  body: ecBody('PT KS', { id: ecA.json.data?.id, rkbmMuatPerTon: 260 }),
+});
+check(
+  'mengubah kontrak itu sendiri tidak dianggap bertabrakan',
+  ecEdit.status === 200,
+  JSON.stringify(ecEdit.json),
+);
+for (const r of [ecA, ecB, ecInactive]) {
+  if (r.json.data?.id) {
+    await call('DELETE', `/master/contract-rates/${r.json.data.id}`, {
+      token: admin.token,
+    });
+  }
+}
+
 await call('DELETE', `/master/contract-rates/${usdRate.json.data.id}`, {
   token: admin.token,
 });

@@ -16,6 +16,7 @@ import {
   type PnbpPortRate,
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { contractsCollide, endCustomerKey } from './contract-key.js';
 import {
   ContractRateCoreDto,
   MasterItemCoreDto,
@@ -296,6 +297,9 @@ export class MasterService {
         id: rateId,
       } as Prisma.InputJsonValue,
     };
+    if (fields.status === 'Aktif') {
+      await this.assertNoCollidingContract(rateId, fields);
+    }
     const saved = existing
       ? await this.prisma.contractRate.update({
           where: { id: existing.id },
@@ -315,6 +319,40 @@ export class MasterService {
       rateId,
     );
     return this.toContractRate(saved);
+  }
+
+  /**
+   * Job Sales memilih tarif dari Customer + Layanan + Lokasi + End Customer. Dua kontrak aktif dengan
+   * kunci yang sama membuat tarif terpilih acak, jadi kontrak kedua ditolak (contract-key.ts).
+   */
+  private async assertNoCollidingContract(
+    rateId: string,
+    fields: {
+      customerName: string;
+      service: string | null;
+      location: string | null;
+      data: Prisma.InputJsonValue;
+    },
+  ) {
+    const others = await this.prisma.contractRate.findMany({
+      where: {
+        rateId: { not: rateId },
+        status: 'Aktif',
+        customerName: { equals: fields.customerName, mode: 'insensitive' },
+      },
+      orderBy: { rateId: 'asc' },
+    });
+    const clash = others.find((other) => contractsCollide(fields, other));
+    if (!clash) {
+      return;
+    }
+    const end = (fields.data as Json).endCustomer;
+    const endLabel = endCustomerKey(end)
+      ? `End Customer "${String(end).trim()}"`
+      : 'tanpa End Customer (kontrak umum)';
+    throw new ConflictException(
+      `Sudah ada tarif kontrak aktif ${clash.rateId} untuk ${fields.customerName} • ${fields.service ?? 'LAYANAN PBM'} • ${endLabel} di lokasi yang sama. Ubah tarif ${clash.rateId} (tambahkan lokasinya di sana), pilih End Customer lain, atau nonaktifkan ${clash.rateId} terlebih dahulu.`,
+    );
   }
 
   async deleteContractRate(id: string, user: AuthUser) {
