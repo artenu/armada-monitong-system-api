@@ -8,7 +8,7 @@ import {
 /**
  * Satu pasangan Tug Boat + Tongkang (RKBM / Kepabeanan mode Tongkang), disimpan di `data.fleetPairs`.
  * Sales mengisi barge, tugBoat, dan estimasi `tonnage`. Operasional menambah realisasi per pasangan:
- * `finalDsr` saat Selesai Muat/Bongkar, dan posisi beserta riwayatnya lewat Update Ops.
+ * `finalDsr` saat Selesai Muat/Bongkar, dan posisi beserta riwayatnya dari Dashboard / Tracking Lokasi.
  * Setiap pasangan membawa muatannya sendiri (Monrep RKBM: satu baris per tongkang), sedangkan
  * order tetap satu: satu SK, selesai sekaligus, `finalDsr` order = jumlah semua pasangan.
  */
@@ -138,7 +138,7 @@ export const applyTotalFinalDsr = (
 };
 
 /**
- * Update posisi per pasangan (Update Ops). Baris dengan posisi kosong tidak diubah. Riwayat
+ * Update posisi per pasangan (Dashboard / Tracking Lokasi). Baris dengan posisi kosong tidak diubah. Riwayat
  * disusun server per pasangan, dengan aturan yang sama seperti riwayat posisi order.
  */
 export const applyFleetPositions = (

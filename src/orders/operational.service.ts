@@ -6,7 +6,10 @@ import {
   validateFlexible,
   validationException,
 } from '../common/validation.js';
-import type { CompleteOperationDto } from './dto/order.dto.js';
+import type {
+  CompleteOperationDto,
+  UpdatePositionDto,
+} from './dto/order.dto.js';
 import { OperationalCoreDto } from './dto/order.dto.js';
 import {
   applyFleetFinalDsr,
@@ -25,6 +28,37 @@ import {
 } from './order-workflow.js';
 import { OrdersRepository } from './orders.repository.js';
 import { missingRequiredDocs } from './required-docs.js';
+
+const textOf = (v: unknown) =>
+  typeof v === 'string' && v.trim() ? v.trim() : undefined;
+
+/**
+ * Keputusan PO 2 Des 2026: lokasi armada tidak diubah dari Update Ops (Job Operational), tetapi dari
+ * Dashboard / Tracking Lokasi. Update Ops lama selalu mengirim ulang posisi tersimpan, jadi posisi yang
+ * sama diabaikan; posisi yang berbeda ditolak agar perubahan tidak hilang diam-diam.
+ */
+const assertPositionUnchanged = (
+  stored: Record<string, unknown>,
+  position: unknown,
+  fleetPositions: FleetPositionInput[] | undefined,
+) => {
+  const sent = textOf(position);
+  const orderMoved = sent !== undefined && sent !== textOf(stored.position);
+  const pairs = storedFleetPairs(stored);
+  const pairMoved = (fleetPositions ?? []).some((row, i) => {
+    const p = textOf(row.position);
+    return p !== undefined && p !== textOf(pairs[i]?.position);
+  });
+  if (orderMoved || pairMoved) {
+    throw validationException([
+      {
+        field: orderMoved ? 'position' : 'fleetPositions',
+        message:
+          'Lokasi armada tidak diubah dari Update Ops. Update lokasi lewat Dashboard atau halaman Tracking Lokasi.',
+      },
+    ]);
+  }
+};
 
 /** Order tahap Operasional: update lapangan, dokumen trigger finance, selesai muat/bongkar */
 @Injectable()
@@ -45,46 +79,29 @@ export class OperationalService {
       skipMissing: true,
     });
     const status = resolveOperationalStatus(order.status, payload.status);
-    // Log lokasi disusun server dari data tersimpan; kiriman browser diabaikan.
-    // Daftar armada milik Sales: Operasional hanya mengubah posisinya lewat `fleetPositions`.
+    // Lokasi armada hanya diubah lewat updatePosition (Dashboard / Tracking Lokasi).
+    // Daftar armada milik Sales. Riwayat lokasi disusun server; kiriman browser diabaikan.
     const {
       positionHistory: _fromClient,
       fleetPairs: _salesOwned,
+      position,
+      positionUpdatedAt: _positionTime,
       fleetPositions,
       ...changes
     } = omitKeys(payload, PROTECTED_ORDER_KEYS);
     const stored = (order.data ?? {}) as Record<string, unknown>;
+    assertPositionUnchanged(
+      stored,
+      position,
+      fleetPositions as FleetPositionInput[] | undefined,
+    );
     if (status === 'Siap Ditagihkan' && !isBillingStage(order.status)) {
       this.assertRequiredDocs(orderNo, order.service, {
         ...stored,
         ...changes,
       });
     }
-    const positionHistory = mergePositionHistory(stored, changes, user.name);
-    const fleetPairs =
-      fleetPositions === undefined
-        ? undefined
-        : applyFleetPositions(
-            storedFleetPairs(stored),
-            fleetPositions as FleetPositionInput[],
-            orderNo,
-            {
-              notes:
-                typeof changes.operationalNotes === 'string'
-                  ? changes.operationalNotes.trim() || undefined
-                  : undefined,
-              userName: user.name,
-            },
-          );
-    const updated = await this.orders.update(
-      order,
-      {
-        ...changes,
-        ...(positionHistory ? { positionHistory } : {}),
-        ...(fleetPairs ? { fleetPairs } : {}),
-      },
-      status,
-    );
+    const updated = await this.orders.update(order, changes, status);
     await this.audit.record(
       user,
       'order.operational_update',
@@ -95,6 +112,81 @@ export class OperationalService {
         to: updated.status,
       },
     );
+    return this.orders.toResponse(updated);
+  }
+
+  /**
+   * Update lokasi armada dari Dashboard / halaman Tracking Lokasi. Status order tidak berubah.
+   * `position` tanpa `fleetPositions` pada order berpasangan = diterapkan ke semua pasangan.
+   */
+  async updatePosition(
+    orderNo: string,
+    dto: UpdatePositionDto,
+    user: AuthUser,
+  ) {
+    const order = await this.orders.getOrThrow(orderNo);
+    this.assertSentToOps(order.status, orderNo);
+    if (isBillingStage(order.status)) {
+      throw new ConflictException(
+        `Order ${orderNo} sudah masuk tahap penagihan ("${order.status}"). Lokasi armada tidak bisa diubah lagi.`,
+      );
+    }
+    const position = textOf(dto.position);
+    const rows = dto.fleetPositions;
+    if (!position && !rows?.some((r) => textOf(r.position))) {
+      throw validationException([
+        { field: 'position', message: 'Posisi armada wajib diisi' },
+      ]);
+    }
+    const stored = (order.data ?? {}) as Record<string, unknown>;
+    const notes = textOf(dto.notes);
+    const now = new Date();
+    const positionHistory = position
+      ? mergePositionHistory(
+          stored,
+          {
+            position,
+            positionUpdatedAt: dto.positionUpdatedAt,
+            operationalNotes: notes,
+          },
+          user.name,
+          now,
+        )
+      : undefined;
+    const pairs = storedFleetPairs(stored);
+    const fleetRows: FleetPositionInput[] | undefined =
+      rows ??
+      (position && pairs.length > 0
+        ? pairs.map((p) => ({
+            barge: p.barge,
+            tugBoat: p.tugBoat,
+            position,
+            positionUpdatedAt: dto.positionUpdatedAt,
+          }))
+        : undefined);
+    const fleetPairs = fleetRows
+      ? applyFleetPositions(pairs, fleetRows, orderNo, {
+          notes,
+          userName: user.name,
+          now,
+        })
+      : undefined;
+    const updated = await this.orders.update(order, {
+      ...(position && positionHistory
+        ? {
+            position,
+            positionUpdatedAt: positionHistory.at(-1)?.timestamp,
+            positionHistory,
+          }
+        : {}),
+      ...(fleetPairs ? { fleetPairs } : {}),
+    });
+    await this.audit.record(user, 'order.position_update', 'order', orderNo, {
+      ...(position ? { position } : {}),
+      ...(fleetRows
+        ? { fleetPositions: fleetRows.map((r) => textOf(r.position) ?? null) }
+        : {}),
+    });
     return this.orders.toResponse(updated);
   }
 

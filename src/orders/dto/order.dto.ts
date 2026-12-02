@@ -117,6 +117,51 @@ export class OperationalCoreDto {
   fleetPositions?: FleetPositionDto[];
 }
 
+/**
+ * Update lokasi armada dari Dashboard / halaman Tracking Lokasi (bukan dari Update Ops).
+ * `position` = posisi order; bila order punya pasangan armada dan `fleetPositions` tidak dikirim,
+ * posisi ini diterapkan ke semua pasangan. `fleetPositions` = posisi per pasangan (baris kosong
+ * tidak diubah). Minimal salah satu harus berisi posisi.
+ */
+export class UpdatePositionDto {
+  @ApiPropertyOptional({ example: 'Muara Berau Anchorage' })
+  @IsOptional()
+  @IsString({ message: 'Posisi armada harus berupa teks' })
+  @MaxLength(300)
+  position?: string;
+
+  @ApiPropertyOptional({
+    example: '2026-12-02T14:30',
+    description: 'Waktu posisi menurut petugas; kosong = waktu server',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(DATE_PATTERN, { message: dateMessage('Waktu posisi armada') })
+  positionUpdatedAt?: string;
+
+  @ApiPropertyOptional({
+    example: 'Sandar, menunggu muat',
+    description: 'Keterangan; disimpan di entri riwayat lokasi',
+  })
+  @IsOptional()
+  @IsString({ message: 'Keterangan harus berupa teks' })
+  @MaxLength(500)
+  notes?: string;
+
+  @ApiPropertyOptional({
+    type: [FleetPositionDto],
+    description:
+      'Posisi per pasangan Tug Boat + Tongkang. Harus berisi SEMUA pasangan, urut sama dengan data.fleetPairs.',
+  })
+  @IsOptional()
+  @IsArray({ message: 'Posisi per armada harus berupa daftar' })
+  @ArrayMinSize(1, { message: 'Posisi per armada tidak boleh kosong' })
+  @ArrayMaxSize(MAX_FLEET_PAIRS)
+  @ValidateNested({ each: true })
+  @Type(() => FleetPositionDto)
+  fleetPositions?: FleetPositionDto[];
+}
+
 export class InvoiceCoreDto {
   @IsString({ message: 'Nomor invoice wajib diisi' })
   @MinLength(1, { message: 'Nomor invoice wajib diisi' })
