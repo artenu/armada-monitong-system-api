@@ -18,6 +18,8 @@
 // Hasil di <BACKUP_DIR>/migrasi/:
 //   armada_server_<waktu>.dump + .json   -> dipulihkan di server dengan db:restore
 //   armada_server_<waktu>_uploads/       -> isinya disalin ke UPLOAD_DIR server
+//   armada_server_<waktu>.sql            -> isi yang sama sebagai skrip SQL untuk Query Tool pgAdmin
+//                                           (mis. dibagikan ke rekan), bisa dipakai di PostgreSQL mana pun
 import 'dotenv/config';
 import {
   copyFileSync,
@@ -32,6 +34,7 @@ import pg from 'pg';
 import {
   config,
   dumpDatabase,
+  dumpPortableSql,
   restoreInto,
   serverQuery,
   stamp,
@@ -112,6 +115,8 @@ try {
   console.log('3/4 Dump akun user + master data...');
   const counts = await tableCounts(tmpDb);
   dumpDatabase(tmpDb, dumpFile);
+  const sqlFile = dumpFile.replace(/.dump$/, '.sql');
+  dumpPortableSql(tmpDb, sqlFile);
 
   console.log('4/4 Salin berkas yang dirujuk master/tarif...');
   const filesDir = join(outDir, `${base}_uploads`);
@@ -145,6 +150,7 @@ try {
     console.log(`    ${table.padEnd(20)} ${n}`);
   }
   console.log(`Berkas untuk UPLOAD_DIR server: ${filesDir} (${copied} berkas)`);
+  console.log(`Versi SQL untuk Query Tool pgAdmin: ${sqlFile}`);
   if (missing.length > 0) {
     console.warn(
       `PERINGATAN: ${missing.length} berkas tidak ditemukan di ${uploadDir}: ${missing.join(', ')}`,
