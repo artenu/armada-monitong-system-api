@@ -1,9 +1,20 @@
 import { ConflictException, Injectable } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/auth-user.js';
-import { omitKeys, validateFlexible } from '../common/validation.js';
+import {
+  omitKeys,
+  validateFlexible,
+  validationException,
+} from '../common/validation.js';
 import type { CompleteOperationDto } from './dto/order.dto.js';
 import { OperationalCoreDto } from './dto/order.dto.js';
+import {
+  applyFleetFinalDsr,
+  applyFleetPositions,
+  applyTotalFinalDsr,
+  type FleetPositionInput,
+  storedFleetPairs,
+} from './fleet-pairs.js';
 import {
   DRAFT_STATUS,
   isBillingStage,
@@ -34,11 +45,14 @@ export class OperationalService {
       skipMissing: true,
     });
     const status = resolveOperationalStatus(order.status, payload.status);
-    // Log lokasi disusun server dari data tersimpan; kiriman browser diabaikan
-    const { positionHistory: _fromClient, ...changes } = omitKeys(
-      payload,
-      PROTECTED_ORDER_KEYS,
-    );
+    // Log lokasi disusun server dari data tersimpan; kiriman browser diabaikan.
+    // Daftar armada milik Sales: Operasional hanya mengubah posisinya lewat `fleetPositions`.
+    const {
+      positionHistory: _fromClient,
+      fleetPairs: _salesOwned,
+      fleetPositions,
+      ...changes
+    } = omitKeys(payload, PROTECTED_ORDER_KEYS);
     const stored = (order.data ?? {}) as Record<string, unknown>;
     if (status === 'Siap Ditagihkan' && !isBillingStage(order.status)) {
       this.assertRequiredDocs(orderNo, order.service, {
@@ -47,9 +61,28 @@ export class OperationalService {
       });
     }
     const positionHistory = mergePositionHistory(stored, changes, user.name);
+    const fleetPairs =
+      fleetPositions === undefined
+        ? undefined
+        : applyFleetPositions(
+            storedFleetPairs(stored),
+            fleetPositions as FleetPositionInput[],
+            orderNo,
+            {
+              notes:
+                typeof changes.operationalNotes === 'string'
+                  ? changes.operationalNotes.trim() || undefined
+                  : undefined,
+              userName: user.name,
+            },
+          );
     const updated = await this.orders.update(
       order,
-      positionHistory ? { ...changes, positionHistory } : changes,
+      {
+        ...changes,
+        ...(positionHistory ? { positionHistory } : {}),
+        ...(fleetPairs ? { fleetPairs } : {}),
+      },
       status,
     );
     await this.audit.record(
@@ -68,13 +101,11 @@ export class OperationalService {
   async complete(orderNo: string, dto: CompleteOperationDto, user: AuthUser) {
     const order = await this.orders.getOrThrow(orderNo);
     this.assertSentToOps(order.status, orderNo);
+    const stored = (order.data ?? {}) as Record<string, unknown>;
     if (!isBillingStage(order.status)) {
-      this.assertRequiredDocs(
-        orderNo,
-        order.service,
-        (order.data ?? {}) as Record<string, unknown>,
-      );
+      this.assertRequiredDocs(orderNo, order.service, stored);
     }
+    const fleet = this.resolveFinalDsr(orderNo, stored, dto);
     const updated = await this.orders.update(
       order,
       {
@@ -82,16 +113,44 @@ export class OperationalService {
         ...(dto.isBongkar
           ? { dischargeEndDate: dto.completeDate }
           : { loadingEndDate: dto.completeDate }),
-        finalDsr: dto.finalDsr,
+        finalDsr: fleet.finalDsr,
+        ...(fleet.fleetPairs ? { fleetPairs: fleet.fleetPairs } : {}),
       },
       resolveCompleteStatus(order.status),
     );
     await this.audit.record(user, 'order.complete', 'order', orderNo, {
       from: order.status,
       to: updated.status,
-      finalDsr: dto.finalDsr,
+      finalDsr: fleet.finalDsr,
+      ...(dto.fleetPairs
+        ? { fleetFinalDsr: dto.fleetPairs.map((p) => p.finalDsr) }
+        : {}),
     });
     return this.orders.toResponse(updated);
+  }
+
+  /**
+   * Final DSR order: dari rincian per pasangan armada bila dikirim (total dihitung server),
+   * atau dari total saja (frontend lama / order tanpa pasangan armada).
+   */
+  private resolveFinalDsr(
+    orderNo: string,
+    stored: Record<string, unknown>,
+    dto: CompleteOperationDto,
+  ) {
+    const pairs = storedFleetPairs(stored);
+    if (dto.fleetPairs) {
+      return applyFleetFinalDsr(pairs, dto.fleetPairs, orderNo);
+    }
+    if (dto.finalDsr === undefined) {
+      throw validationException([
+        { field: 'finalDsr', message: 'Final DSR wajib diisi' },
+      ]);
+    }
+    return {
+      finalDsr: dto.finalDsr,
+      fleetPairs: applyTotalFinalDsr(pairs, dto.finalDsr),
+    };
   }
 
   /** Order baru boleh masuk "Siap Ditagihkan" bila dokumen wajib layanannya lengkap */

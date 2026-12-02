@@ -1,5 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
   IsBoolean,
   IsNumber,
   IsOptional,
@@ -8,6 +12,8 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
+  ValidateNested,
 } from 'class-validator';
 
 /** "YYYY-MM-DD" atau "YYYY-MM-DDTHH:mm..." */
@@ -42,6 +48,48 @@ export class OrderCoreDto {
   vessel?: string;
 }
 
+/** Batas wajar jumlah pasangan armada dalam satu order */
+const MAX_FLEET_PAIRS = 100;
+
+/** Identitas satu pasangan Tug Boat + Tongkang, dicocokkan dengan data.fleetPairs tersimpan */
+export class FleetRowDto {
+  @ApiProperty({ example: 'BG ROYAL 3001' })
+  @IsString({ message: 'Nama tongkang harus berupa teks' })
+  @MaxLength(200)
+  barge!: string;
+
+  @ApiProperty({ example: 'TB ROYAL 1' })
+  @IsString({ message: 'Nama tug boat harus berupa teks' })
+  @MaxLength(200)
+  tugBoat!: string;
+}
+
+export class FleetFinalDsrDto extends FleetRowDto {
+  @ApiProperty({
+    example: 7300.83,
+    description: 'Realisasi muatan pasangan ini (MT)',
+  })
+  @IsNumber({}, { message: 'Final DSR tiap armada harus berupa angka' })
+  @Min(0, { message: 'Final DSR tiap armada tidak boleh negatif' })
+  finalDsr!: number;
+}
+
+export class FleetPositionDto extends FleetRowDto {
+  @ApiPropertyOptional({
+    description: 'Kosong = posisi pasangan ini tidak diubah',
+  })
+  @IsOptional()
+  @IsString({ message: 'Posisi armada harus berupa teks' })
+  @MaxLength(300)
+  position?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-02T14:30' })
+  @IsOptional()
+  @IsString()
+  @Matches(DATE_PATTERN, { message: dateMessage('Waktu posisi armada') })
+  positionUpdatedAt?: string;
+}
+
 export class OperationalCoreDto {
   @IsOptional()
   @IsString()
@@ -55,6 +103,18 @@ export class OperationalCoreDto {
   @IsOptional()
   @IsString()
   status?: string;
+
+  /**
+   * Posisi per pasangan Tug Boat + Tongkang (RKBM). Harus berisi SEMUA pasangan, urut sama dengan
+   * data.fleetPairs; baris dengan posisi kosong tidak diubah.
+   */
+  @IsOptional()
+  @IsArray({ message: 'Posisi per armada harus berupa daftar' })
+  @ArrayMinSize(1, { message: 'Posisi per armada tidak boleh kosong' })
+  @ArrayMaxSize(MAX_FLEET_PAIRS)
+  @ValidateNested({ each: true })
+  @Type(() => FleetPositionDto)
+  fleetPositions?: FleetPositionDto[];
 }
 
 export class InvoiceCoreDto {
@@ -82,10 +142,25 @@ export class CompleteOperationDto {
   @Matches(DATE_PATTERN, { message: dateMessage('Tanggal selesai') })
   completeDate!: string;
 
-  @ApiProperty({ example: 7500 })
+  @ApiPropertyOptional({
+    example: 7500,
+    description:
+      'Total realisasi (MT). Wajib bila `fleetPairs` tidak dikirim; bila dikirim, total dihitung server.',
+  })
+  @ValidateIf((dto: CompleteOperationDto) => dto.fleetPairs === undefined)
   @IsNumber({}, { message: 'Final DSR harus berupa angka' })
   @Min(0, { message: 'Final DSR tidak boleh negatif' })
-  finalDsr!: number;
+  finalDsr?: number;
+
+  /** Final DSR per pasangan Tug Boat + Tongkang: SEMUA pasangan, urut sama dengan data.fleetPairs */
+  @ApiPropertyOptional({ type: [FleetFinalDsrDto] })
+  @IsOptional()
+  @IsArray({ message: 'Final DSR per armada harus berupa daftar' })
+  @ArrayMinSize(1, { message: 'Final DSR per armada tidak boleh kosong' })
+  @ArrayMaxSize(MAX_FLEET_PAIRS)
+  @ValidateNested({ each: true })
+  @Type(() => FleetFinalDsrDto)
+  fleetPairs?: FleetFinalDsrDto[];
 
   @ApiPropertyOptional()
   @IsOptional()

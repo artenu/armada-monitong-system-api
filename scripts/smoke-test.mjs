@@ -944,6 +944,111 @@ check(
   fpOps.status === 200 && samePairs(fpOps.json.data.fleetPairs),
 );
 
+console.log('\n[Final DSR & posisi per pasangan armada (RKBM)]');
+const pairRows = (extra) =>
+  fleetPairs.map((p, i) => ({
+    barge: p.barge,
+    tugBoat: p.tugBoat,
+    ...extra(i),
+  }));
+const fpForged = await call('PUT', `/operational/orders/${fpId}`, {
+  token: ops.token,
+  body: { fleetPairs: [{ barge: 'BG PALSU', tugBoat: 'TB PALSU' }] },
+});
+check(
+  'Operasional tidak bisa mengganti daftar armada milik Sales',
+  fpForged.status === 200 && samePairs(fpForged.json.data.fleetPairs),
+);
+const fpPos = await call('PUT', `/operational/orders/${fpId}`, {
+  token: ops.token,
+  body: {
+    rkbmDocName: 'sk-rkbm.pdf',
+    rkbmDocUrl: '/uploads/sk-rkbm.pdf',
+    fleetPositions: pairRows((i) => ({
+      position: i === 0 ? 'Muara Berau Anchorage' : '',
+      positionUpdatedAt: '2026-12-01T08:00',
+    })),
+  },
+});
+const fpPairs = fpPos.json?.data?.fleetPairs ?? [];
+check(
+  'posisi per pasangan tersimpan + riwayat; baris kosong tidak diubah',
+  fpPos.status === 200 &&
+    fpPairs[0]?.position === 'Muara Berau Anchorage' &&
+    fpPairs[0]?.positionHistory?.length === 1 &&
+    fpPairs[0].positionHistory[0].updatedBy !== undefined &&
+    fpPairs[1]?.position === undefined &&
+    fpPos.json.data.fleetPositions === undefined &&
+    fpPairs[1]?.tonnage === 7600,
+  JSON.stringify(fpPos.json),
+);
+const fpPosStale = await call('PUT', `/operational/orders/${fpId}`, {
+  token: ops.token,
+  body: {
+    fleetPositions: [
+      {
+        barge: fleetPairs[0].barge,
+        tugBoat: fleetPairs[0].tugBoat,
+        position: 'X',
+      },
+    ],
+  },
+});
+check(
+  'posisi per armada dari layar usang (jumlah beda) -> 409',
+  fpPosStale.status === 409,
+);
+const fpWrong = await call('POST', `/operational/orders/${fpId}/complete`, {
+  token: ops.token,
+  body: {
+    completeDate: '2026-12-02',
+    fleetPairs: pairRows(() => ({ finalDsr: 7000 })).map((r, i) =>
+      i === 1 ? { ...r, barge: 'BG. LAIN' } : r,
+    ),
+  },
+});
+const fpNegative = await call('POST', `/operational/orders/${fpId}/complete`, {
+  token: ops.token,
+  body: {
+    completeDate: '2026-12-02',
+    fleetPairs: pairRows((i) => ({ finalDsr: i === 0 ? -1 : 7000 })),
+  },
+});
+const fpNoDsr = await call('POST', `/operational/orders/${fpId}/complete`, {
+  token: ops.token,
+  body: { completeDate: '2026-12-02' },
+});
+const fpStill = await call('GET', `/orders/${fpId}`, { token: ops.token });
+check(
+  'Final DSR per armada: tongkang beda -> 409, negatif -> 422, tanpa DSR -> 422, status tetap',
+  fpWrong.status === 409 &&
+    fpNegative.status === 422 &&
+    fpNegative.json?.errors?.some((e) => e.field.startsWith('fleetPairs')) &&
+    fpNoDsr.status === 422 &&
+    fpStill.json.data.status === 'Proses Muat',
+  JSON.stringify([fpWrong.json, fpNegative.json, fpNoDsr.json]),
+);
+const fpDone = await call('POST', `/operational/orders/${fpId}/complete`, {
+  token: ops.token,
+  body: {
+    completeDate: '2026-12-02',
+    finalDsr: 1, // diabaikan: total dihitung server dari rincian
+    fleetPairs: pairRows((i) => ({ finalDsr: [7300.83, 7300.39][i] })),
+  },
+});
+const donePairs = fpDone.json?.data?.fleetPairs ?? [];
+check(
+  'selesai muat sekaligus: Final DSR per armada + total dihitung server',
+  fpDone.status === 200 &&
+    fpDone.json.data.status === 'Siap Ditagihkan' &&
+    fpDone.json.data.finalDsr === 14601.22 &&
+    donePairs[0]?.finalDsr === 7300.83 &&
+    donePairs[1]?.finalDsr === 7300.39 &&
+    donePairs[0]?.position === 'Muara Berau Anchorage' &&
+    donePairs[1]?.tonnage === 7600,
+  JSON.stringify(fpDone.json),
+);
+
 console.log('\n[Quick add master dari form order]');
 const qa = await call('POST', '/master/vessel', {
   token: sales.token,
