@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { hasFullAccess } from '../auth/auth.decorators.js';
 import { randomUUID } from 'node:crypto';
 import { AuditService } from '../audit/audit.service.js';
@@ -170,16 +174,65 @@ export class MasterService {
 
   async deleteItem(resource: string, id: string, user: AuthUser) {
     const res = this.assertResource(resource);
-    const deleted = await this.prisma.masterItem.deleteMany({
-      where: { resource: res, itemId: id },
+    const item = await this.prisma.masterItem.findUnique({
+      where: { resource_itemId: { resource: res, itemId: id } },
     });
-    if (deleted.count === 0) {
+    if (!item) {
       throw new NotFoundException(
         `Data master ${res} dengan ID ${id} tidak ditemukan.`,
       );
     }
+    // Data yang masih dipakai order / tarif kontrak tidak boleh hilang: referensinya
+    // (PIC, NPWP, nama resmi, kapal) dipakai halaman order, invoice & laporan.
+    const usage = await this.usageOf(res, item);
+    if (usage.orders.length > 0 || usage.contracts.length > 0) {
+      const parts = [
+        usage.orders.length > 0
+          ? `${usage.orders.length} order (${usage.orders.slice(0, 3).join(', ')}${usage.orders.length > 3 ? ', ...' : ''})`
+          : '',
+        usage.contracts.length > 0
+          ? `${usage.contracts.length} tarif kontrak (${usage.contracts.slice(0, 3).join(', ')}${usage.contracts.length > 3 ? ', ...' : ''})`
+          : '',
+      ].filter(Boolean);
+      throw new ConflictException(
+        `"${item.nama}" tidak bisa dihapus karena masih dipakai ${parts.join(' dan ')}. Ubah statusnya menjadi "Nonaktif" agar tidak muncul lagi di pilihan order baru.`,
+      );
+    }
+    await this.prisma.masterItem.delete({ where: { id: item.id } });
     await this.audit.record(user, 'master.delete', `master:${res}`, id);
     return null;
+  }
+
+  /**
+   * Order (belum dihapus) & tarif kontrak yang memakai item master ini. Dicocokkan
+   * lewat nama (kolom inti atau nilai string persis di JSON `data`, tanpa beda huruf
+   * besar/kecil); untuk customer juga kode customer pada tarif kontrak.
+   */
+  private async usageOf(res: MasterResource, item: MasterItem) {
+    const nama = item.nama.trim();
+    const needle = `%${JSON.stringify(nama).replace(/[\\%_]/g, '\\$&')}%`;
+    const orders = await this.prisma.$queryRaw<{ no: string }[]>`
+      SELECT order_no AS no FROM orders
+      WHERE deleted_at IS NULL
+        AND (lower(customer) = lower(${nama})
+          OR lower(coalesce(vessel, '')) = lower(${nama})
+          OR data::text ILIKE ${needle})
+      ORDER BY order_no`;
+    const byCode =
+      res === 'customer' && item.kode
+        ? Prisma.sql`OR data->>'customerId' = ${item.kode}`
+        : Prisma.empty;
+    const contracts = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT rate_id AS id FROM contract_rates
+      WHERE lower(customer_name) = lower(${nama})
+        OR lower(coalesce(location, '')) = lower(${nama})
+        OR data::text ILIKE ${needle}
+        ${byCode}
+      ORDER BY rate_id`;
+    return {
+      orders: orders.map((o) => o.no),
+      contracts: contracts.map((c) => c.id),
+    };
   }
 
   // ---------------------------------------------------------------------------

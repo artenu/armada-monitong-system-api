@@ -243,6 +243,23 @@ check(
     opsUpdate.json.data.mooringPic === 'Pak Budi',
   JSON.stringify(opsUpdate.json),
 );
+const triggerIncomplete = await call('PUT', `/operational/orders/${orderId}`, {
+  token: salesOps.token,
+  body: {
+    position: 'Muara Berau',
+    status: 'Siap Ditagihkan',
+    sofDocName: 'sof.pdf',
+    sofDocUrl: '/uploads/x.pdf',
+  },
+});
+check(
+  'PBM belum lengkap dokumen -> Siap Ditagihkan ditolak 409 + daftar dokumen',
+  triggerIncomplete.status === 409 &&
+    /Stowage Plan/.test(triggerIncomplete.json.message) &&
+    /No Damage Report/.test(triggerIncomplete.json.message) &&
+    !/Statement of Fact/.test(triggerIncomplete.json.message),
+  JSON.stringify(triggerIncomplete.json),
+);
 const trigger = await call('PUT', `/operational/orders/${orderId}`, {
   token: salesOps.token,
   body: {
@@ -250,6 +267,9 @@ const trigger = await call('PUT', `/operational/orders/${orderId}`, {
     status: 'Siap Ditagihkan',
     sofDocName: 'sof.pdf',
     sofDocUrl: '/uploads/x.pdf',
+    staleweightDocUrl: '/uploads/x.pdf',
+    finalDsrDocUrl: '/uploads/x.pdf',
+    noDamageDocUrl: '/uploads/x.pdf',
   },
 });
 check(
@@ -364,10 +384,39 @@ const mo = await call('POST', '/orders', {
 });
 const moId = mo.json.data.id;
 await call('POST', `/orders/${moId}/send-to-ops`, { token: sales.token });
-await call('POST', `/operational/orders/${moId}/complete`, {
+const moNoDocs = await call('POST', `/operational/orders/${moId}/complete`, {
   token: ops.token,
   body: { completeDate: '2026-11-28', finalDsr: 56500 },
 });
+const moAfterReject = await call('GET', `/orders/${moId}`, {
+  token: ops.token,
+});
+check(
+  'Selesai Muat PBM tanpa dokumen wajib -> 409, status tetap Operational',
+  moNoDocs.status === 409 &&
+    /dokumen wajib/i.test(moNoDocs.json.message) &&
+    moAfterReject.json.data.status === 'Operational' &&
+    moAfterReject.json.data.finalDsr === undefined,
+  JSON.stringify(moNoDocs.json),
+);
+await call('PUT', `/operational/orders/${moId}`, {
+  token: ops.token,
+  body: {
+    sofDocUrl: '/uploads/x.pdf',
+    staleweightDocUrl: '/uploads/x.pdf',
+    finalDsrDocUrl: '/uploads/x.pdf',
+    noDamageDocUrl: '/uploads/x.pdf',
+  },
+});
+const moDone = await call('POST', `/operational/orders/${moId}/complete`, {
+  token: ops.token,
+  body: { completeDate: '2026-11-28', finalDsr: 56500 },
+});
+check(
+  'Selesai Muat PBM setelah 4 dokumen lengkap -> Siap Ditagihkan',
+  moDone.json?.data?.status === 'Siap Ditagihkan',
+  JSON.stringify(moDone.json),
+);
 const invPtb = await call('POST', `/billing/orders/${moId}/invoices`, {
   token: acc.token,
   body: {
@@ -596,6 +645,36 @@ const delItem = await call('DELETE', '/master/vessel/tes-1', {
   token: admin.token,
 });
 check('admin hapus vessel', delItem.status === 200);
+const customers = (
+  await call('GET', '/master/customer', { token: admin.token })
+).json.data;
+const cep = customers.find((c) => c.nama === 'PT CEP');
+const delCep = await call('DELETE', `/master/customer/${cep?.id}`, {
+  token: admin.token,
+});
+const cepStill = (
+  await call('GET', '/master/customer', { token: admin.token })
+).json.data.some((c) => c.id === cep?.id);
+check(
+  'hapus customer yang dipakai order & kontrak -> 409, data tetap ada',
+  delCep.status === 409 &&
+    /order/.test(delCep.json.message) &&
+    /tarif kontrak/.test(delCep.json.message) &&
+    /Nonaktif/.test(delCep.json.message) &&
+    cepStill,
+  JSON.stringify(delCep.json),
+);
+const vessels = (await call('GET', '/master/vessel', { token: admin.token }))
+  .json.data;
+const everSuccess = vessels.find((v) => v.nama === 'MV. EVER SUCCESS');
+const delVessel = await call('DELETE', `/master/vessel/${everSuccess?.id}`, {
+  token: admin.token,
+});
+check(
+  'hapus vessel yang dipakai order -> 409',
+  delVessel.status === 409 && /\d+ order \(JOB-/.test(delVessel.json.message),
+  JSON.stringify(delVessel.json),
+);
 const newPnbp = await call('POST', '/master/pnbp-rates', {
   token: admin.token,
   body: { portName: 'Balikpapan', barangEksporPerTon: 1400, status: 'Aktif' },
@@ -708,6 +787,10 @@ const rkbmMb = await call('POST', '/orders', {
 });
 await call('POST', `/orders/${rkbmMb.json.data.id}/send-to-ops`, {
   token: sales.token,
+});
+await call('PUT', `/operational/orders/${rkbmMb.json.data.id}`, {
+  token: ops.token,
+  body: { rkbmDocName: 'sk-rkbm.pdf', rkbmDocUrl: '/uploads/x.pdf' },
 });
 const rkbmMbDone = await call(
   'POST',
