@@ -17,6 +17,16 @@ import { uploadDir } from './files/files.module.js';
 export const configureApp = (app: NestExpressApplication) => {
   const config = app.get(ConfigService);
 
+  // Di belakang reverse proxy, req.ip harus IP user (bukan IP proxy) agar batas
+  // login tidak menyatukan seluruh pengguna (lihat auth/throttle.ts)
+  const trustProxy = config.get<string>('TRUST_PROXY', '').trim();
+  if (trustProxy) {
+    app.set(
+      'trust proxy',
+      /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy,
+    );
+  }
+
   app.setGlobalPrefix('api/v1');
   app.use(
     helmet({

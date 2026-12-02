@@ -105,6 +105,29 @@ check(
   sales.setCookie,
 );
 check('refresh token TIDAK ada di body', !('refreshToken' in sales.json.data));
+let bruteStatus = 0;
+for (let i = 0; i < 11; i++) {
+  bruteStatus = (
+    await call('POST', '/auth/login', {
+      body: { email: 'Tebak.Password@armada.local ', password: 'salah-' + i },
+    })
+  ).status;
+}
+check('11x salah password ke 1 email -> 429', bruteStatus === 429);
+const otherAccount = await call('POST', '/auth/login', {
+  body: { email: 'admin@armada.local', password: adminPw },
+});
+check(
+  'akun lain dari IP yang sama tetap bisa login (batas per IP + email)',
+  otherAccount.status === 200,
+  String(otherAccount.status),
+);
+let refreshLimited = false;
+for (let i = 0; i < 40; i++) {
+  if ((await call('POST', '/auth/refresh')).status === 429)
+    refreshLimited = true;
+}
+check('40x refresh beruntun tidak kena 429 (batas 300/menit)', !refreshLimited);
 const noAuth = await call('GET', '/orders');
 check(
   'tanpa token -> 401',
@@ -243,6 +266,23 @@ check(
     opsUpdate.json.data.mooringPic === 'Pak Budi',
   JSON.stringify(opsUpdate.json),
 );
+const triggerIncomplete = await call('PUT', `/operational/orders/${orderId}`, {
+  token: salesOps.token,
+  body: {
+    position: 'Muara Berau',
+    status: 'Siap Ditagihkan',
+    sofDocName: 'sof.pdf',
+    sofDocUrl: '/uploads/x.pdf',
+  },
+});
+check(
+  'PBM belum lengkap dokumen -> Siap Ditagihkan ditolak 409 + daftar dokumen',
+  triggerIncomplete.status === 409 &&
+    /Stowage Plan/.test(triggerIncomplete.json.message) &&
+    /No Damage Report/.test(triggerIncomplete.json.message) &&
+    !/Statement of Fact/.test(triggerIncomplete.json.message),
+  JSON.stringify(triggerIncomplete.json),
+);
 const trigger = await call('PUT', `/operational/orders/${orderId}`, {
   token: salesOps.token,
   body: {
@@ -250,6 +290,9 @@ const trigger = await call('PUT', `/operational/orders/${orderId}`, {
     status: 'Siap Ditagihkan',
     sofDocName: 'sof.pdf',
     sofDocUrl: '/uploads/x.pdf',
+    staleweightDocUrl: '/uploads/x.pdf',
+    finalDsrDocUrl: '/uploads/x.pdf',
+    noDamageDocUrl: '/uploads/x.pdf',
   },
 });
 check(
@@ -299,17 +342,33 @@ const invoice = await call('POST', `/billing/orders/${orderId}/invoice`, {
   body: {
     invoiceNo: 'INV/2026/11/001',
     invoiceDate: '2026-11-27',
+    invoiceDocUrl: '/uploads/inv.pdf',
     dueDate: '2026-12-27',
     ratePerTon: 11000,
-    ppnAmount: 1000,
-    totalInvoice: 83000000,
+    subtotalJasa: 761139750,
+    includePph23: true,
+    ppnAmount: 83725373, // hitungan browser (Math.round); server membulatkan ke bawah
+    totalPnbpReimbursement: 1000000,
+    totalInvoice: 830642328,
   },
 });
 check(
-  'invoice -> Terkirim + sentDate',
+  'invoice (form lama) -> Terkirim + sentDate',
   invoice.json?.data?.status === 'Terkirim' &&
     /^\d{4}-\d{2}-\d{2}$/.test(invoice.json.data.sentDate),
   JSON.stringify(invoice.json),
+);
+check(
+  'PPN, PPh 23 & total dihitung server (sama dengan invoice asli)',
+  invoice.json?.data?.ppnAmount === 83725372 &&
+    invoice.json.data.pph23Amount === 15222795 &&
+    invoice.json.data.totalInvoice === 829642327 + 1000000 &&
+    invoice.json.data.invoices?.length === 1,
+  JSON.stringify({
+    ppn: invoice.json?.data?.ppnAmount,
+    pph: invoice.json?.data?.pph23Amount,
+    total: invoice.json?.data?.totalInvoice,
+  }),
 );
 const recv = await call('PATCH', `/billing/orders/${orderId}/received`, {
   token: acc.token,
@@ -335,6 +394,226 @@ check(
   final.json.data.invoiceNo === 'INV/2026/11/001' &&
     final.json.data.sofDocName === 'sof.pdf' &&
     final.json.data.fieldBaruDariFrontend?.contoh === true,
+);
+
+console.log('\n[Invoice multi-pihak]');
+// Satu kapal ditagih ke 2 pihak: bongkar muat ke PTB, fender ke ZADIN
+const mo = await call('POST', '/orders', {
+  token: sales.token,
+  body: {
+    customer: 'PT CEP',
+    service: 'LAYANAN PBM',
+    vessel: 'MV. EVER SUCCESS',
+  },
+});
+const moId = mo.json.data.id;
+await call('POST', `/orders/${moId}/send-to-ops`, { token: sales.token });
+const moNoDocs = await call('POST', `/operational/orders/${moId}/complete`, {
+  token: ops.token,
+  body: { completeDate: '2026-11-28', finalDsr: 56500 },
+});
+const moAfterReject = await call('GET', `/orders/${moId}`, {
+  token: ops.token,
+});
+check(
+  'Selesai Muat PBM tanpa dokumen wajib -> 409, status tetap Operational',
+  moNoDocs.status === 409 &&
+    /dokumen wajib/i.test(moNoDocs.json.message) &&
+    moAfterReject.json.data.status === 'Operational' &&
+    moAfterReject.json.data.finalDsr === undefined,
+  JSON.stringify(moNoDocs.json),
+);
+await call('PUT', `/operational/orders/${moId}`, {
+  token: ops.token,
+  body: {
+    sofDocUrl: '/uploads/x.pdf',
+    staleweightDocUrl: '/uploads/x.pdf',
+    finalDsrDocUrl: '/uploads/x.pdf',
+    noDamageDocUrl: '/uploads/x.pdf',
+  },
+});
+const moDone = await call('POST', `/operational/orders/${moId}/complete`, {
+  token: ops.token,
+  body: { completeDate: '2026-11-28', finalDsr: 56500 },
+});
+check(
+  'Selesai Muat PBM setelah 4 dokumen lengkap -> Siap Ditagihkan',
+  moDone.json?.data?.status === 'Siap Ditagihkan',
+  JSON.stringify(moDone.json),
+);
+const invPtb = await call('POST', `/billing/orders/${moId}/invoices`, {
+  token: acc.token,
+  body: {
+    invoiceNo: '040/29062026/PTB/GSB',
+    invoiceDate: '2026-11-28',
+    invoiceDocUrl: '/uploads/inv.pdf',
+    dueDate: '2026-12-28',
+    billTo: 'PT BUP PTB',
+    includePph23: true,
+    noDebitNote: 'DN-UJI',
+    items: [
+      {
+        itemCode: '1001',
+        description: 'Jasa Bongkar Muat MV Ever Success',
+        qty: 56500,
+        unit: 'MT',
+        unitPrice: 13471.5,
+      },
+    ],
+  },
+});
+check(
+  'invoice ke PTB: total sama dengan invoice asli (829.642.327)',
+  invPtb.status === 201 &&
+    invPtb.json.data.totalJasa === 829642327 &&
+    invPtb.json.data.items.length === 1 &&
+    invPtb.json.data.noDebitNote === 'DN-UJI',
+  JSON.stringify(invPtb.json),
+);
+const dupNo = await call('POST', `/billing/orders/${moId}/invoices`, {
+  token: acc.token,
+  body: {
+    invoiceNo: ' 040/29062026/ptb/gsb ',
+    invoiceDate: '2026-11-28',
+    invoiceDocUrl: '/uploads/inv.pdf',
+    subtotal: 1000,
+  },
+});
+check(
+  'nomor invoice dobel (beda huruf/spasi) -> 409 + errors.invoiceNo',
+  dupNo.status === 409 && dupNo.json.errors?.[0]?.field === 'invoiceNo',
+  JSON.stringify(dupNo.json),
+);
+const chk = await call(
+  'GET',
+  `/billing/invoices/check-number?invoiceNo=${encodeURIComponent('040/29062026/PTB/GSB')}`,
+  { token: acc.token },
+);
+check('cek nomor invoice: sudah dipakai', chk.json?.data?.available === false);
+const noAmount = await call('POST', `/billing/orders/${moId}/invoices`, {
+  token: acc.token,
+  body: {
+    invoiceNo: 'TANPA-NOMINAL',
+    invoiceDate: '2026-11-28',
+    invoiceDocUrl: '/uploads/inv.pdf',
+  },
+});
+check('invoice tanpa item/subtotal -> 422', noAmount.status === 422);
+const splitMismatch = await call('POST', `/billing/orders/${moId}/invoices`, {
+  token: acc.token,
+  body: {
+    invoiceNo: 'SPLIT-SALAH',
+    invoiceDate: '2026-11-28',
+    invoiceDocUrl: '/uploads/inv.pdf',
+    subtotal: 12000000,
+    items: [{ description: 'Jasa Kepabeanan', qty: 2, unitPrice: 12000000 }],
+  },
+});
+check(
+  'items nominal penuh + subtotal dibagi -> 422 errors.subtotal',
+  splitMismatch.status === 422 &&
+    splitMismatch.json.errors?.[0]?.field === 'subtotal' &&
+    /Rp 24\.000\.000/.test(splitMismatch.json.errors[0].message),
+  JSON.stringify(splitMismatch.json),
+);
+const noDoc = await call('POST', `/billing/orders/${moId}/invoices`, {
+  token: acc.token,
+  body: {
+    invoiceNo: 'TANPA-DOKUMEN',
+    invoiceDate: '2026-11-28',
+    subtotal: 1000,
+  },
+});
+check(
+  'invoice tanpa dokumen PDF -> 422 errors.invoiceDocUrl',
+  noDoc.status === 422 && noDoc.json.errors?.[0]?.field === 'invoiceDocUrl',
+  JSON.stringify(noDoc.json),
+);
+const invZma = await call('POST', `/billing/orders/${moId}/invoices`, {
+  token: acc.token,
+  body: {
+    invoiceNo: '025/29062026/ZMA/GSB',
+    invoiceDate: '2026-11-28',
+    invoiceDocUrl: '/uploads/inv.pdf',
+    billTo: 'PT ZADIN',
+    includePph23: true,
+    items: [
+      {
+        itemCode: '1003',
+        description: 'Jasa Fender',
+        qty: 56500,
+        unit: 'MT',
+        unitPrice: 500,
+      },
+    ],
+  },
+});
+check(
+  'invoice ke ZADIN: total 30.792.500',
+  invZma.json?.data?.totalJasa === 30792500,
+);
+let moOrder = (await call('GET', `/orders/${moId}`, { token: acc.token })).json
+  .data;
+check(
+  'order punya 2 invoice, status Terkirim, total gabungan',
+  moOrder.status === 'Terkirim' &&
+    moOrder.invoices?.length === 2 &&
+    moOrder.totalInvoice === 829642327 + 30792500,
+  JSON.stringify({
+    s: moOrder.status,
+    n: moOrder.invoices?.length,
+    t: moOrder.totalInvoice,
+  }),
+);
+await call('POST', `/billing/invoices/${invPtb.json.data.id}/payment`, {
+  token: acc.token,
+  body: { paymentDate: '2026-12-01' },
+});
+moOrder = (await call('GET', `/orders/${moId}`, { token: acc.token })).json
+  .data;
+check(
+  '1 dari 2 invoice lunas -> order tetap Terkirim',
+  moOrder.status === 'Terkirim',
+);
+const cancelZma = await call(
+  'POST',
+  `/billing/invoices/${invZma.json.data.id}/cancel`,
+  {
+    token: acc.token,
+    body: { reason: 'Salah nomor' },
+  },
+);
+moOrder = (await call('GET', `/orders/${moId}`, { token: acc.token })).json
+  .data;
+check(
+  'invoice ZADIN dibatalkan -> sisa 1 invoice lunas -> order Lunas',
+  cancelZma.json?.data?.status === 'Batal' && moOrder.status === 'Lunas',
+  JSON.stringify({ c: cancelZma.json?.data?.status, s: moOrder.status }),
+);
+const reuseNo = await call('POST', `/billing/orders/${moId}/invoices`, {
+  token: acc.token,
+  body: {
+    invoiceNo: '025/29062026/ZMA/GSB',
+    invoiceDate: '2026-11-28',
+    invoiceDocUrl: '/uploads/inv.pdf',
+    billTo: 'PT ZADIN',
+    subtotal: 28250000,
+    includePph23: true,
+  },
+});
+check(
+  'nomor dari invoice batal bisa dipakai lagi',
+  reuseNo.status === 201,
+  JSON.stringify(reuseNo.json),
+);
+const salesInv = await call('GET', '/billing/invoices', { token: sales.token });
+check('sales tidak bisa akses invoice -> 403', salesInv.status === 403);
+const invList = await call('GET', `/billing/invoices?orderNo=${moId}`, {
+  token: acc.token,
+});
+check(
+  'daftar invoice per order (termasuk yang batal)',
+  invList.json?.data?.length === 3,
 );
 
 console.log('\n[Refresh token]');
@@ -424,10 +703,58 @@ check(
   salesMaster.status === 200 && tes1?.subDetail === 'Panamax',
   JSON.stringify(tes1),
 );
+const dupName = await call('POST', '/master/vessel', {
+  token: admin.token,
+  body: { id: 'tes-2', nama: '  mv uji coba ', status: 'Aktif' },
+});
+check(
+  'nama master ganda (beda huruf/spasi) -> 409',
+  dupName.status === 409 && /sudah dipakai/.test(dupName.json.message),
+  JSON.stringify(dupName.json),
+);
+const sameName = await call('POST', '/master/vessel', {
+  token: admin.token,
+  body: { id: 'tes-1', nama: 'MV UJI COBA', subDetail: 'Panamax Edit' },
+});
+check(
+  'edit master dengan namanya sendiri tetap boleh',
+  sameName.status === 200 && sameName.json.data.subDetail === 'Panamax Edit',
+  JSON.stringify(sameName.json),
+);
 const delItem = await call('DELETE', '/master/vessel/tes-1', {
   token: admin.token,
 });
 check('admin hapus vessel', delItem.status === 200);
+const customers = (
+  await call('GET', '/master/customer', { token: admin.token })
+).json.data;
+const cep = customers.find((c) => c.nama === 'PT CEP');
+const delCep = await call('DELETE', `/master/customer/${cep?.id}`, {
+  token: admin.token,
+});
+const cepStill = (
+  await call('GET', '/master/customer', { token: admin.token })
+).json.data.some((c) => c.id === cep?.id);
+check(
+  'hapus customer yang dipakai order & kontrak -> 409, data tetap ada',
+  delCep.status === 409 &&
+    /order/.test(delCep.json.message) &&
+    /tarif kontrak/.test(delCep.json.message) &&
+    /Nonaktif/.test(delCep.json.message) &&
+    cepStill,
+  JSON.stringify(delCep.json),
+);
+const vessels = (await call('GET', '/master/vessel', { token: admin.token }))
+  .json.data;
+const everSuccess = vessels.find((v) => v.nama === 'MV. EVER SUCCESS');
+const delVessel = await call('DELETE', `/master/vessel/${everSuccess?.id}`, {
+  token: admin.token,
+});
+check(
+  'hapus vessel yang dipakai order -> 409',
+  delVessel.status === 409 && /\d+ order \(JOB-/.test(delVessel.json.message),
+  JSON.stringify(delVessel.json),
+);
 const newPnbp = await call('POST', '/master/pnbp-rates', {
   token: admin.token,
   body: { portName: 'Balikpapan', barangEksporPerTon: 1400, status: 'Aktif' },
@@ -440,6 +767,182 @@ check(
 await call('DELETE', `/master/pnbp-rates/${newPnbp.json.data.id}`, {
   token: admin.token,
 });
+
+console.log('\n[Sinkron FE 28-30 Nov]');
+const usdRate = await call('POST', '/master/contract-rates', {
+  token: admin.token,
+  body: {
+    customerName: 'PT UJI USD',
+    customerId: 'USD',
+    service: 'LAYANAN PBM',
+    location: 'Semua Lokasi',
+    currency: 'USD',
+    usdExchangeRate: 16300,
+    pbmRatePerTon: 0.75,
+    pbmEksporUsdPerTon: 0.75,
+    locationRates: [
+      {
+        id: 'LOC-1',
+        location: 'Muara Berau',
+        currency: 'USD',
+        pbmRatePerTon: 0.8,
+      },
+    ],
+  },
+});
+check(
+  'tarif kontrak USD + kurs + locationRates tersimpan',
+  usdRate.status === 200 &&
+    usdRate.json.data.currency === 'USD' &&
+    usdRate.json.data.usdExchangeRate === 16300 &&
+    usdRate.json.data.locationRates?.[0]?.pbmRatePerTon === 0.8,
+  JSON.stringify(usdRate.json),
+);
+await call('DELETE', `/master/contract-rates/${usdRate.json.data.id}`, {
+  token: admin.token,
+});
+const badCurrency = await call('POST', '/master/contract-rates', {
+  token: admin.token,
+  body: { customerName: 'PT UJI', currency: 'usd' },
+});
+check('mata uang selain IDR/USD -> 422', badCurrency.status === 422);
+const badLocCurrency = await call('POST', '/master/contract-rates', {
+  token: admin.token,
+  body: {
+    customerName: 'PT UJI',
+    locationRates: [{ location: 'Muara Jawa', currency: 'EUR' }],
+  },
+});
+check(
+  'mata uang di locationRates divalidasi -> 422',
+  badLocCurrency.status === 422 &&
+    JSON.stringify(badLocCurrency.json.errors).includes('currency'),
+  JSON.stringify(badLocCurrency.json),
+);
+const badKurs = await call('POST', '/master/contract-rates', {
+  token: admin.token,
+  body: { customerName: 'PT UJI', currency: 'USD', usdExchangeRate: 0 },
+});
+check('kurs USD 0 -> 422', badKurs.status === 422);
+const pbmOrder = await call('POST', '/orders', {
+  token: sales.token,
+  body: {
+    customer: 'PT CEP',
+    endUser: 'PT CEP',
+    service: 'LAYANAN PBM',
+    pol: 'Jetty CEP',
+    pod: 'Jetty CEP',
+    kegiatanLokasi: 'Jetty CEP',
+    dropPoint: 'Jetty CEP',
+    polJettyType: 'Private',
+  },
+});
+check(
+  'order PBM dengan POL = POD = lokasi kegiatan diterima',
+  pbmOrder.status === 201 &&
+    pbmOrder.json.data.pod === 'Jetty CEP' &&
+    pbmOrder.json.data.polJettyType === 'Private',
+);
+const fmOrder = await call('POST', '/orders', {
+  token: sales.token,
+  body: {
+    customer: 'PT ZADIN',
+    service: 'LAYANAN JASA FENDER & MOORING',
+    bargeNomination: '-',
+  },
+});
+check(
+  'order Fender & Mooring tanpa tug boat, barge "-" diterima',
+  fmOrder.status === 201 &&
+    fmOrder.json.data.bargeNomination === '-' &&
+    fmOrder.json.data.tugBoat === undefined,
+);
+const rkbmMb = await call('POST', '/orders', {
+  token: sales.token,
+  body: {
+    customer: 'PT ADP',
+    service: 'LAYANAN RKBM MUAT/BONGKAR/MUAT & BONGKAR',
+    rkbmType: 'Muat / Bongkar',
+  },
+});
+await call('POST', `/orders/${rkbmMb.json.data.id}/send-to-ops`, {
+  token: sales.token,
+});
+await call('PUT', `/operational/orders/${rkbmMb.json.data.id}`, {
+  token: ops.token,
+  body: { rkbmDocName: 'sk-rkbm.pdf', rkbmDocUrl: '/uploads/x.pdf' },
+});
+const rkbmMbDone = await call(
+  'POST',
+  `/operational/orders/${rkbmMb.json.data.id}/complete`,
+  {
+    token: ops.token,
+    body: { completeDate: '2026-11-30', finalDsr: 7500, isBongkar: false },
+  },
+);
+check(
+  'rkbmType "Muat / Bongkar" diterima sampai Siap Ditagihkan',
+  rkbmMb.status === 201 &&
+    rkbmMbDone.json?.data?.rkbmType === 'Muat / Bongkar' &&
+    rkbmMbDone.json.data.status === 'Siap Ditagihkan' &&
+    rkbmMbDone.json.data.loadingEndDate === '2026-11-30',
+  JSON.stringify(rkbmMbDone.json),
+);
+// Rincian armada per baris (fleetPairs) & RKBM tanpa vessel dengan POD jetty
+const fleetPairs = [
+  {
+    tugBoat: 'TB. HARMONY XIX',
+    barge: 'BG. LINTAS SAMUDERA 139',
+    tonnage: 7600,
+  },
+  {
+    tugBoat: 'TB. HARMONY III',
+    barge: 'BG. LINTAS SAMUDERA 150',
+    tonnage: 7600,
+  },
+];
+// JSONB tidak menjaga urutan key objek: bandingkan isi per baris
+const samePairs = (a) =>
+  Array.isArray(a) &&
+  a.length === fleetPairs.length &&
+  a.every(
+    (p, i) =>
+      p.tugBoat === fleetPairs[i].tugBoat &&
+      p.barge === fleetPairs[i].barge &&
+      p.tonnage === fleetPairs[i].tonnage,
+  );
+const fpOrder = await call('POST', '/orders', {
+  token: sales.token,
+  body: {
+    customer: 'PT ADP',
+    endUser: 'PT ADP',
+    service: 'LAYANAN RKBM MUAT/BONGKAR/MUAT & BONGKAR',
+    pol: 'Muara Berau',
+    pod: 'Jetty ADP (Kutai Lama)',
+    polJettyType: 'Private',
+    tugBoat: 'TB. HARMONY XIX, TB. HARMONY III',
+    bargeNomination: 'BG. LINTAS SAMUDERA 139, BG. LINTAS SAMUDERA 150',
+    estimatedTonnage: 15200,
+    fleetPairs,
+  },
+});
+check(
+  'RKBM tanpa vessel, POD jetty, fleetPairs per baris tersimpan',
+  fpOrder.status === 201 &&
+    fpOrder.json.data.vessel === undefined &&
+    samePairs(fpOrder.json.data.fleetPairs),
+  JSON.stringify(fpOrder.json),
+);
+const fpId = fpOrder.json.data.id;
+await call('POST', `/orders/${fpId}/send-to-ops`, { token: sales.token });
+const fpOps = await call('PUT', `/operational/orders/${fpId}`, {
+  token: ops.token,
+  body: { position: 'Jetty ADP', positionUpdatedAt: '2026-11-30T10:00' },
+});
+check(
+  'update operasional tidak menimpa fleetPairs',
+  fpOps.status === 200 && samePairs(fpOps.json.data.fleetPairs),
+);
 
 console.log('\n[Quick add master dari form order]');
 const qa = await call('POST', '/master/vessel', {

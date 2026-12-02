@@ -53,6 +53,15 @@ export class EnvironmentVariables {
   @IsString()
   CORS_ORIGINS = '';
 
+  /**
+   * Isi bila backend berada di belakang reverse proxy (nginx/IIS/Cloudflare) agar IP
+   * asli user dibaca dari X-Forwarded-For (dipakai pembatas login). Contoh: "1"
+   * (satu proxy di depan), "loopback", atau daftar IP proxy. Kosong = tidak dipercaya.
+   */
+  @IsOptional()
+  @IsString()
+  TRUST_PROXY = '';
+
   /** Zona waktu bisnis untuk "hari ini" dan tampilan waktu (Standar v2.3 bagian 9.2) */
   @IsString()
   APP_TIMEZONE = 'Asia/Makassar';

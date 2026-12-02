@@ -75,3 +75,11 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 .antigravityignore
 AGENTS.md
 CLAUDE.md
+
+# Environment variables & Secrets
+.env
+.env.local
+.env.*.local
+.env.development
+.env.production
+!.env.example

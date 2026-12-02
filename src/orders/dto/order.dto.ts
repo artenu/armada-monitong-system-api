@@ -113,3 +113,52 @@ export class ConfirmPaymentDto {
   @MaxLength(1000)
   paymentNotes?: string;
 }
+
+/** Invoice baru (validasi fleksibel: field lain disimpan di kolom `data`) */
+export class InvoiceCreateCoreDto {
+  @IsString({ message: 'Nomor invoice wajib diisi' })
+  @MinLength(1, { message: 'Nomor invoice wajib diisi' })
+  @MaxLength(100, { message: 'Nomor invoice maksimal 100 karakter' })
+  invoiceNo!: string;
+
+  @IsString()
+  @Matches(DATE_PATTERN, { message: dateMessage('Tanggal invoice') })
+  invoiceDate!: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(DATE_PATTERN, { message: dateMessage('Jatuh tempo') })
+  dueDate?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  billTo?: string;
+
+  @IsOptional()
+  @IsNumber({}, { message: 'Subtotal harus berupa angka' })
+  @Min(0, { message: 'Subtotal tidak boleh negatif' })
+  subtotal?: number;
+
+  @IsOptional()
+  @IsNumber({}, { message: 'Diskon harus berupa angka' })
+  @Min(0, { message: 'Diskon tidak boleh negatif' })
+  discount?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  includePph23?: boolean;
+
+  @IsOptional()
+  @IsNumber({}, { message: 'PNBP harus berupa angka' })
+  @Min(0, { message: 'PNBP tidak boleh negatif' })
+  pnbpAmount?: number;
+}
+
+export class CancelInvoiceDto {
+  @ApiProperty({ example: 'Salah input nomor invoice' })
+  @IsString({ message: 'Alasan pembatalan wajib diisi' })
+  @MinLength(3, { message: 'Alasan pembatalan wajib diisi' })
+  @MaxLength(500)
+  reason!: string;
+}

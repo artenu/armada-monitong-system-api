@@ -8,6 +8,7 @@ import {
   Patch,
   Post,
   Put,
+  Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, Roles } from '../auth/auth.decorators.js';
@@ -15,10 +16,12 @@ import type { AuthUser } from '../auth/auth-user.js';
 import { ResponseMessage } from '../common/response.interceptor.js';
 import { BillingService } from './billing.service.js';
 import {
+  CancelInvoiceDto,
   CompleteOperationDto,
   ConfirmPaymentDto,
   MarkReceivedDto,
 } from './dto/order.dto.js';
+import { InvoicesService } from './invoices.service.js';
 import { OperationalService } from './operational.service.js';
 import { OrdersService } from './orders.service.js';
 
@@ -120,11 +123,36 @@ export class OperationalController {
 @Roles('finance')
 @Controller('billing/orders')
 export class BillingController {
-  constructor(private readonly billing: BillingService) {}
+  constructor(
+    private readonly billing: BillingService,
+    private readonly invoices: InvoicesService,
+  ) {}
 
   @Get()
   findAll() {
     return this.billing.findAll();
+  }
+
+  /** Semua invoice milik satu order */
+  @Get(':id/invoices')
+  listInvoices(@Param('id') id: string) {
+    return this.invoices.list({ orderNo: id });
+  }
+
+  /**
+   * Terbitkan invoice baru untuk order (boleh lebih dari satu, ke pihak berbeda).
+   * Body: { invoiceNo, invoiceDate, dueDate?, billTo?, items?: [{ itemCode?, description, qty, unit?, unitPrice }],
+   *         subtotal? (bila tanpa items), discount?, includePph23?, pnbpAmount?, ...field lain }
+   */
+  @Post(':id/invoices')
+  @ApiBody(FLEXIBLE_BODY)
+  @ResponseMessage('Invoice berhasil diterbitkan')
+  createInvoice(
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.invoices.create(id, body, user);
   }
 
   @Post(':id/invoice')
@@ -158,5 +186,69 @@ export class BillingController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.billing.confirmPayment(id, dto, user);
+  }
+}
+
+@ApiTags('Invoices (Finance)')
+@ApiBearerAuth()
+@Roles('finance')
+@Controller('billing/invoices')
+export class InvoicesController {
+  constructor(private readonly invoices: InvoicesService) {}
+
+  @Get()
+  findAll(
+    @Query('orderNo') orderNo?: string,
+    @Query('status') status?: string,
+  ) {
+    return this.invoices.list({ orderNo, status });
+  }
+
+  /** Cek nomor invoice manual sebelum disimpan: { available, message } */
+  @Get('check-number')
+  checkNumber(@Query('invoiceNo') invoiceNo: string) {
+    return this.invoices.checkNumber(invoiceNo);
+  }
+
+  @Get(':id')
+  findOne(@Param('id') id: string) {
+    return this.invoices.findOne(id);
+  }
+
+  @Patch(':id/received')
+  @ResponseMessage('Invoice dikonfirmasi diterima customer')
+  markReceived(
+    @Param('id') id: string,
+    @Body() dto: MarkReceivedDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.invoices.markReceived(id, dto.receivedDate, user);
+  }
+
+  @Post(':id/payment')
+  @HttpCode(200)
+  @ResponseMessage('Pembayaran dikonfirmasi lunas')
+  confirmPayment(
+    @Param('id') id: string,
+    @Body() dto: ConfirmPaymentDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.invoices.confirmPayment(
+      id,
+      dto.paymentDate,
+      dto.paymentNotes,
+      user,
+    );
+  }
+
+  @Post(':id/cancel')
+  @HttpCode(200)
+  @ResponseMessage('Invoice dibatalkan')
+  cancel(
+    @Param('id') id: string,
+    @Body() dto: CancelInvoiceDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.invoices.cancel(id, dto.reason, user);
   }
 }

@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import { SkipThrottle, Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { ResponseMessage } from '../common/response.interceptor.js';
 import { CurrentUser, Public } from './auth.decorators.js';
@@ -18,6 +18,14 @@ import type { AuthUser } from './auth-user.js';
 import { AuthService, type SessionResult } from './auth.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RefreshTokenService } from './refresh-token.service.js';
+import {
+  ACCOUNT_THROTTLER,
+  LOGIN_LIMIT_PER_ACCOUNT,
+  LOGIN_LIMIT_PER_IP,
+  loginAccountTracker,
+  REFRESH_LIMIT_PER_IP,
+  THROTTLE_TTL_MS,
+} from './throttle.js';
 
 export const REFRESH_COOKIE = 'armada_refresh';
 const REFRESH_COOKIE_PATH = '/api/v1/auth';
@@ -36,7 +44,14 @@ export class AuthController {
   @Post('login')
   @HttpCode(200)
   @UseGuards(ThrottlerGuard)
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Throttle({
+    default: { limit: LOGIN_LIMIT_PER_IP, ttl: THROTTLE_TTL_MS },
+    [ACCOUNT_THROTTLER]: {
+      limit: LOGIN_LIMIT_PER_ACCOUNT,
+      ttl: THROTTLE_TTL_MS,
+      getTracker: loginAccountTracker,
+    },
+  })
   @ResponseMessage('Login berhasil')
   async login(
     @Body() dto: LoginDto,
@@ -54,7 +69,8 @@ export class AuthController {
   @Post('refresh')
   @HttpCode(200)
   @UseGuards(ThrottlerGuard)
-  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Throttle({ default: { limit: REFRESH_LIMIT_PER_IP, ttl: THROTTLE_TTL_MS } })
+  @SkipThrottle({ [ACCOUNT_THROTTLER]: true })
   @ResponseMessage('Sesi diperbarui')
   async refresh(
     @Req() req: Request,

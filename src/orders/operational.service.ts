@@ -6,12 +6,14 @@ import type { CompleteOperationDto } from './dto/order.dto.js';
 import { OperationalCoreDto } from './dto/order.dto.js';
 import {
   DRAFT_STATUS,
+  isBillingStage,
   mergePositionHistory,
   PROTECTED_ORDER_KEYS,
   resolveCompleteStatus,
   resolveOperationalStatus,
 } from './order-workflow.js';
 import { OrdersRepository } from './orders.repository.js';
+import { missingRequiredDocs } from './required-docs.js';
 
 /** Order tahap Operasional: update lapangan, dokumen trigger finance, selesai muat/bongkar */
 @Injectable()
@@ -37,11 +39,14 @@ export class OperationalService {
       payload,
       PROTECTED_ORDER_KEYS,
     );
-    const positionHistory = mergePositionHistory(
-      (order.data ?? {}) as Record<string, unknown>,
-      changes,
-      user.name,
-    );
+    const stored = (order.data ?? {}) as Record<string, unknown>;
+    if (status === 'Siap Ditagihkan' && !isBillingStage(order.status)) {
+      this.assertRequiredDocs(orderNo, order.service, {
+        ...stored,
+        ...changes,
+      });
+    }
+    const positionHistory = mergePositionHistory(stored, changes, user.name);
     const updated = await this.orders.update(
       order,
       positionHistory ? { ...changes, positionHistory } : changes,
@@ -63,6 +68,13 @@ export class OperationalService {
   async complete(orderNo: string, dto: CompleteOperationDto, user: AuthUser) {
     const order = await this.orders.getOrThrow(orderNo);
     this.assertSentToOps(order.status, orderNo);
+    if (!isBillingStage(order.status)) {
+      this.assertRequiredDocs(
+        orderNo,
+        order.service,
+        (order.data ?? {}) as Record<string, unknown>,
+      );
+    }
     const updated = await this.orders.update(
       order,
       {
@@ -80,6 +92,20 @@ export class OperationalService {
       finalDsr: dto.finalDsr,
     });
     return this.orders.toResponse(updated);
+  }
+
+  /** Order baru boleh masuk "Siap Ditagihkan" bila dokumen wajib layanannya lengkap */
+  private assertRequiredDocs(
+    orderNo: string,
+    service: string,
+    data: Record<string, unknown>,
+  ) {
+    const missing = missingRequiredDocs(service, data);
+    if (missing.length > 0) {
+      throw new ConflictException(
+        `Order ${orderNo} belum bisa diteruskan ke Finance. Dokumen wajib yang belum diunggah: ${missing.join(', ')}. Unggah lewat "Update Ops" terlebih dahulu.`,
+      );
+    }
   }
 
   private assertSentToOps(status: string, orderNo: string) {

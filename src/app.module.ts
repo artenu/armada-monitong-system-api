@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { AuditModule } from './audit/audit.module.js';
 import { AuthModule } from './auth/auth.module.js';
+import { ACCOUNT_THROTTLER, THROTTLE_TTL_MS } from './auth/throttle.js';
 import { validateEnv } from './config/env.validation.js';
 import { FilesModule } from './files/files.module.js';
 import { HealthController } from './health/health.controller.js';
@@ -18,8 +19,12 @@ import { UsersModule } from './users/users.module.js';
       validate: validateEnv,
       cache: true,
     }),
-    // Dipakai hanya pada endpoint sensitif (login, refresh) lewat @UseGuards(ThrottlerGuard)
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
+    // Dipakai hanya pada endpoint sensitif (login, refresh) lewat @UseGuards(ThrottlerGuard).
+    // "default" melacak per IP; "account" per IP + email (diatur di auth/throttle.ts).
+    ThrottlerModule.forRoot([
+      { name: 'default', ttl: THROTTLE_TTL_MS, limit: 100 },
+      { name: ACCOUNT_THROTTLER, ttl: THROTTLE_TTL_MS, limit: 100 },
+    ]),
     PrismaModule,
     AuditModule,
     AuthModule,
