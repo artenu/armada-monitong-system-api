@@ -90,6 +90,22 @@ export const calculateInvoice = (input: InvoiceMathInput): InvoiceTotals => {
   };
 };
 
+/** Selisih pembulatan yang masih diterima antara subtotal kiriman dan jumlah item (rupiah) */
+export const SUBTOTAL_TOLERANCE = 1;
+
+/**
+ * True bila klien mengirim `items` DAN `subtotal` yang nilainya berbeda (mis. invoice
+ * dengan nominal dibagi ke beberapa pihak tetapi items masih nominal penuh). Server
+ * memakai items, jadi kiriman seperti ini ditolak agar tidak menagih nominal yang salah.
+ */
+export const subtotalMismatch = (
+  totals: Pick<InvoiceTotals, 'lines' | 'subtotal'>,
+  declaredSubtotal: number | undefined,
+): boolean =>
+  totals.lines.length > 0 &&
+  declaredSubtotal !== undefined &&
+  totals.subtotal.sub(declaredSubtotal).abs().greaterThan(SUBTOTAL_TOLERANCE);
+
 /** Kunci keunikan nomor invoice: tanpa spasi di ujung & tanpa beda huruf besar/kecil */
 export const invoiceNoKey = (invoiceNo: string) =>
   invoiceNo.trim().replace(/\s+/g, ' ').toLowerCase();

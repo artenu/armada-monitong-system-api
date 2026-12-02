@@ -499,6 +499,23 @@ const noAmount = await call('POST', `/billing/orders/${moId}/invoices`, {
   },
 });
 check('invoice tanpa item/subtotal -> 422', noAmount.status === 422);
+const splitMismatch = await call('POST', `/billing/orders/${moId}/invoices`, {
+  token: acc.token,
+  body: {
+    invoiceNo: 'SPLIT-SALAH',
+    invoiceDate: '2026-11-28',
+    invoiceDocUrl: '/uploads/inv.pdf',
+    subtotal: 12000000,
+    items: [{ description: 'Jasa Kepabeanan', qty: 2, unitPrice: 12000000 }],
+  },
+});
+check(
+  'items nominal penuh + subtotal dibagi -> 422 errors.subtotal',
+  splitMismatch.status === 422 &&
+    splitMismatch.json.errors?.[0]?.field === 'subtotal' &&
+    /Rp 24\.000\.000/.test(splitMismatch.json.errors[0].message),
+  JSON.stringify(splitMismatch.json),
+);
 const noDoc = await call('POST', `/billing/orders/${moId}/invoices`, {
   token: acc.token,
   body: {

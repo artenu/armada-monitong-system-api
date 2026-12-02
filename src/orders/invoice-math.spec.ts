@@ -2,6 +2,7 @@ import {
   calculateInvoice,
   invoiceNoKey,
   orderStatusFromInvoices,
+  subtotalMismatch,
 } from './invoice-math.js';
 
 describe('invoice-math', () => {
@@ -83,5 +84,23 @@ describe('invoice-math', () => {
     expect(orderStatusFromInvoices('Siap Ditagihkan', [])).toBe(
       'Siap Ditagihkan',
     );
+  });
+
+  it('menolak items + subtotal yang berbeda (nominal dibagi), toleransi pembulatan Rp 1', () => {
+    const items = [
+      {
+        description: 'Jasa Pengawasan Kepabeanan',
+        qty: 2,
+        unitPrice: 12_000_000,
+      },
+    ];
+    const totals = calculateInvoice({ items });
+    expect(subtotalMismatch(totals, 24_000_000)).toBe(false);
+    expect(subtotalMismatch(totals, 24_000_000.6)).toBe(false);
+    expect(subtotalMismatch(totals, 12_000_000)).toBe(true);
+    expect(subtotalMismatch(totals, undefined)).toBe(false);
+    expect(
+      subtotalMismatch(calculateInvoice({ subtotal: 5 }), 12_000_000),
+    ).toBe(false);
   });
 });

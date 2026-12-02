@@ -22,6 +22,7 @@ import {
   type InvoiceLineInput,
   invoiceNoKey,
   orderStatusFromInvoices,
+  subtotalMismatch,
 } from './invoice-math.js';
 import {
   BILLING_STAGE_STATUSES,
@@ -166,6 +167,16 @@ export class InvoicesService {
       includePph23: payload.includePph23 === true,
       pnbpAmount: finite(payload.pnbpAmount),
     });
+    if (subtotalMismatch(totals, finite(payload.subtotal))) {
+      const rp = (v: number | Prisma.Decimal) =>
+        `Rp ${Number(v).toLocaleString('id-ID')}`;
+      throw validationException([
+        {
+          field: 'subtotal',
+          message: `Subtotal (${rp(finite(payload.subtotal) ?? 0)}) tidak sama dengan jumlah rincian item (${rp(totals.subtotal)}). Untuk nominal yang dibagi ke beberapa pihak, kirim subtotal saja tanpa items, atau sesuaikan qty/harga item.`,
+        },
+      ]);
+    }
     const invoiceNo = String(payload.invoiceNo).trim();
     const lines =
       totals.lines.length > 0
