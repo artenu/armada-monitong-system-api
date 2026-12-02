@@ -1277,6 +1277,38 @@ const posSales = await call('PUT', `/operational/orders/${trkId}/position`, {
   body: { position: 'Jetty ADP' },
 });
 check('sales tidak bisa update lokasi -> 403', posSales.status === 403);
+const legacy = await call('POST', '/orders', {
+  token: sales.token,
+  body: {
+    customer: 'PT ADP',
+    service: 'LAYANAN RKBM MUAT/BONGKAR/MUAT & BONGKAR',
+    bargeNomination: 'BG LAMA 1, BG LAMA 2',
+    tugBoat: 'TB LAMA 1, TB LAMA 2',
+  },
+});
+const legacyId = legacy.json.data.id;
+await call('POST', `/orders/${legacyId}/send-to-ops`, { token: sales.token });
+const legacyPos = await call(
+  'PUT',
+  `/operational/orders/${legacyId}/position`,
+  {
+    token: ops.token,
+    body: {
+      fleetPositions: [
+        { barge: 'BG LAMA 1', tugBoat: 'TB LAMA 1', position: 'Muara Jawa' },
+        { barge: 'BG LAMA 2', tugBoat: 'TB LAMA 2', position: '' },
+      ],
+    },
+  },
+);
+check(
+  'order lama tanpa fleetPairs: posisi per pasangan dari teks tongkang/tug boat',
+  legacyPos.status === 200 &&
+    legacyPos.json.data.fleetPairs?.length === 2 &&
+    legacyPos.json.data.fleetPairs[0].position === 'Muara Jawa' &&
+    legacyPos.json.data.fleetPairs[1].position === undefined,
+  JSON.stringify(legacyPos.json),
+);
 const posAdmin = await call('PUT', `/operational/orders/${trkId}/position`, {
   token: admin.token,
   body: { position: 'Jetty ADP', positionUpdatedAt: '2026-11-28T09:00' },

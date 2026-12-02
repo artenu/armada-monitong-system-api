@@ -62,6 +62,53 @@ export const storedFleetPairs = (data: Record<string, unknown>): FleetPair[] =>
       )
     : [];
 
+const listOf = (v: unknown) =>
+  typeof v === 'string' && v.trim() && v.trim() !== '-'
+    ? v
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+
+/**
+ * Pasangan armada dari teks lama `bargeNomination` / `tugBoat` (order sebelum ada `fleetPairs`).
+ * Sama dengan frontend (`parseFleetPairs` + `resolveOrderFleetPairs`):
+ * - "TB 1 / BG 1, TB 2 / BG 2" -> satu pasangan per segmen (segmen tanpa " / " = tongkang saja),
+ * - selain itu daftar tongkang & tug boat dipasangkan sesuai urutan.
+ */
+export const legacyFleetPairs = (
+  data: Record<string, unknown>,
+): FleetPair[] => {
+  const barges = listOf(data.bargeNomination);
+  const pairs = barges.some((seg) => seg.includes(' / '))
+    ? barges.map((seg) => {
+        if (!seg.includes(' / ')) {
+          return { tugBoat: '', barge: seg };
+        }
+        const [tugBoat = '', barge = ''] = seg
+          .split(' / ')
+          .map((s) => s.trim());
+        return { tugBoat, barge };
+      })
+    : (() => {
+        const tugs = listOf(data.tugBoat);
+        return Array.from(
+          { length: Math.max(barges.length, tugs.length) },
+          (_, i) => ({ barge: barges[i] ?? '', tugBoat: tugs[i] ?? '' }),
+        );
+      })();
+  return pairs.filter((p) => p.barge || p.tugBoat);
+};
+
+/**
+ * Pasangan armada order: `fleetPairs` tersimpan, atau turunan teks lama bila belum ada. Dipakai saat
+ * klien mengirim rincian per pasangan (frontend menurunkan baris yang sama untuk order lama).
+ */
+export const orderFleetPairs = (data: Record<string, unknown>): FleetPair[] => {
+  const stored = storedFleetPairs(data);
+  return stored.length > 0 ? stored : legacyFleetPairs(data);
+};
+
 /**
  * Daftar armada dikunci setelah order dikirim Sales, jadi baris kiriman harus sama jumlah,
  * urutan, dan isinya dengan yang tersimpan. Beda = layar pengguna sudah usang.

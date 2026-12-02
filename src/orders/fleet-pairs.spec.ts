@@ -7,6 +7,8 @@ import {
   applyFleetPositions,
   applyTotalFinalDsr,
   type FleetPair,
+  legacyFleetPairs,
+  orderFleetPairs,
   storedFleetPairs,
 } from './fleet-pairs.js';
 
@@ -36,6 +38,46 @@ describe('fleet-pairs', () => {
       }),
     ).toEqual([{ barge: 'BG A', tugBoat: 'TB A' }]);
     expect(storedFleetPairs({})).toEqual([]);
+  });
+
+  describe('pasangan dari teks lama (order tanpa fleetPairs)', () => {
+    it('format "TB / BG" per segmen; segmen tanpa " / " = tongkang saja', () => {
+      expect(
+        legacyFleetPairs({
+          bargeNomination: 'TB A / BG A, TB B / BG B, BG C',
+          tugBoat: 'TB A, TB B',
+        }),
+      ).toEqual([
+        { tugBoat: 'TB A', barge: 'BG A' },
+        { tugBoat: 'TB B', barge: 'BG B' },
+        { tugBoat: '', barge: 'BG C' },
+      ]);
+    });
+
+    it('daftar tongkang & tug boat dipasangkan sesuai urutan; "-" / kosong diabaikan', () => {
+      expect(
+        legacyFleetPairs({ bargeNomination: 'BG A, BG B', tugBoat: 'TB A' }),
+      ).toEqual([
+        { barge: 'BG A', tugBoat: 'TB A' },
+        { barge: 'BG B', tugBoat: '' },
+      ]);
+      expect(legacyFleetPairs({ bargeNomination: '-', tugBoat: '' })).toEqual(
+        [],
+      );
+    });
+
+    it('fleetPairs tersimpan selalu didahulukan', () => {
+      const data = {
+        fleetPairs: [{ barge: 'BG X', tugBoat: 'TB X' }],
+        bargeNomination: 'BG A, BG B',
+      };
+      expect(orderFleetPairs(data)).toEqual([
+        { barge: 'BG X', tugBoat: 'TB X' },
+      ]);
+      expect(orderFleetPairs({ bargeNomination: 'BG A' })).toEqual([
+        { barge: 'BG A', tugBoat: '' },
+      ]);
+    });
   });
 
   describe('applyFleetFinalDsr', () => {

@@ -16,6 +16,7 @@ import {
   applyFleetPositions,
   applyTotalFinalDsr,
   type FleetPositionInput,
+  orderFleetPairs,
   storedFleetPairs,
 } from './fleet-pairs.js';
 import {
@@ -44,7 +45,7 @@ const assertPositionUnchanged = (
 ) => {
   const sent = textOf(position);
   const orderMoved = sent !== undefined && sent !== textOf(stored.position);
-  const pairs = storedFleetPairs(stored);
+  const pairs = orderFleetPairs(stored);
   const pairMoved = (fleetPositions ?? []).some((row, i) => {
     const p = textOf(row.position);
     return p !== undefined && p !== textOf(pairs[i]?.position);
@@ -153,7 +154,9 @@ export class OperationalService {
           now,
         )
       : undefined;
-    const pairs = storedFleetPairs(stored);
+    // Rincian per pasangan dari klien: order lama tanpa fleetPairs memakai pasangan dari teks
+    // tongkang / tug boat (sama dengan frontend). Posisi seragam hanya mengisi pasangan tersimpan.
+    const pairs = rows ? orderFleetPairs(stored) : storedFleetPairs(stored);
     const fleetRows: FleetPositionInput[] | undefined =
       rows ??
       (position && pairs.length > 0
@@ -230,10 +233,14 @@ export class OperationalService {
     stored: Record<string, unknown>,
     dto: CompleteOperationDto,
   ) {
-    const pairs = storedFleetPairs(stored);
     if (dto.fleetPairs) {
-      return applyFleetFinalDsr(pairs, dto.fleetPairs, orderNo);
+      return applyFleetFinalDsr(
+        orderFleetPairs(stored),
+        dto.fleetPairs,
+        orderNo,
+      );
     }
+    const pairs = storedFleetPairs(stored);
     if (dto.finalDsr === undefined) {
       throw validationException([
         { field: 'finalDsr', message: 'Final DSR wajib diisi' },
