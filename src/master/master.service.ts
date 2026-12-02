@@ -137,6 +137,19 @@ export class MasterService {
       );
     }
     const nama = String(payload.nama).trim();
+    // Nama unik per jenis master (tanpa beda huruf besar/kecil) agar tidak ada customer/kapal ganda
+    const duplicate = await this.prisma.masterItem.findFirst({
+      where: {
+        resource: res,
+        nama: { equals: nama, mode: 'insensitive' },
+        NOT: { itemId },
+      },
+    });
+    if (duplicate) {
+      throw new ConflictException(
+        `Nama "${nama}" sudah dipakai oleh data ${duplicate.kode} ("${duplicate.nama}"). Gunakan data yang sudah ada atau beri nama lain.`,
+      );
+    }
     const fields = {
       kode,
       nama,

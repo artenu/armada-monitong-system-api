@@ -140,6 +140,19 @@ export class InvoicesService {
       );
     }
     const payload = await validateFlexible(InvoiceCreateCoreDto, body);
+    // Invoice langsung berstatus "Terkirim", jadi dokumen resminya wajib ada (keputusan PO 2 Des 2026)
+    if (
+      typeof payload.invoiceDocUrl !== 'string' ||
+      !payload.invoiceDocUrl.trim()
+    ) {
+      throw validationException([
+        {
+          field: 'invoiceDocUrl',
+          message:
+            'Unggah dokumen invoice resmi (PDF/gambar) sebelum menerbitkan invoice.',
+        },
+      ]);
+    }
     const items = this.parseItems(payload.items);
     if (!items?.length && typeof payload.subtotal !== 'number') {
       throw validationException([

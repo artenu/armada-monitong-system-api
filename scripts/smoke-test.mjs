@@ -105,6 +105,29 @@ check(
   sales.setCookie,
 );
 check('refresh token TIDAK ada di body', !('refreshToken' in sales.json.data));
+let bruteStatus = 0;
+for (let i = 0; i < 11; i++) {
+  bruteStatus = (
+    await call('POST', '/auth/login', {
+      body: { email: 'Tebak.Password@armada.local ', password: 'salah-' + i },
+    })
+  ).status;
+}
+check('11x salah password ke 1 email -> 429', bruteStatus === 429);
+const otherAccount = await call('POST', '/auth/login', {
+  body: { email: 'admin@armada.local', password: adminPw },
+});
+check(
+  'akun lain dari IP yang sama tetap bisa login (batas per IP + email)',
+  otherAccount.status === 200,
+  String(otherAccount.status),
+);
+let refreshLimited = false;
+for (let i = 0; i < 40; i++) {
+  if ((await call('POST', '/auth/refresh')).status === 429)
+    refreshLimited = true;
+}
+check('40x refresh beruntun tidak kena 429 (batas 300/menit)', !refreshLimited);
 const noAuth = await call('GET', '/orders');
 check(
   'tanpa token -> 401',
@@ -319,6 +342,7 @@ const invoice = await call('POST', `/billing/orders/${orderId}/invoice`, {
   body: {
     invoiceNo: 'INV/2026/11/001',
     invoiceDate: '2026-11-27',
+    invoiceDocUrl: '/uploads/inv.pdf',
     dueDate: '2026-12-27',
     ratePerTon: 11000,
     subtotalJasa: 761139750,
@@ -422,6 +446,7 @@ const invPtb = await call('POST', `/billing/orders/${moId}/invoices`, {
   body: {
     invoiceNo: '040/29062026/PTB/GSB',
     invoiceDate: '2026-11-28',
+    invoiceDocUrl: '/uploads/inv.pdf',
     dueDate: '2026-12-28',
     billTo: 'PT BUP PTB',
     includePph23: true,
@@ -450,6 +475,7 @@ const dupNo = await call('POST', `/billing/orders/${moId}/invoices`, {
   body: {
     invoiceNo: ' 040/29062026/ptb/gsb ',
     invoiceDate: '2026-11-28',
+    invoiceDocUrl: '/uploads/inv.pdf',
     subtotal: 1000,
   },
 });
@@ -466,14 +492,32 @@ const chk = await call(
 check('cek nomor invoice: sudah dipakai', chk.json?.data?.available === false);
 const noAmount = await call('POST', `/billing/orders/${moId}/invoices`, {
   token: acc.token,
-  body: { invoiceNo: 'TANPA-NOMINAL', invoiceDate: '2026-11-28' },
+  body: {
+    invoiceNo: 'TANPA-NOMINAL',
+    invoiceDate: '2026-11-28',
+    invoiceDocUrl: '/uploads/inv.pdf',
+  },
 });
 check('invoice tanpa item/subtotal -> 422', noAmount.status === 422);
+const noDoc = await call('POST', `/billing/orders/${moId}/invoices`, {
+  token: acc.token,
+  body: {
+    invoiceNo: 'TANPA-DOKUMEN',
+    invoiceDate: '2026-11-28',
+    subtotal: 1000,
+  },
+});
+check(
+  'invoice tanpa dokumen PDF -> 422 errors.invoiceDocUrl',
+  noDoc.status === 422 && noDoc.json.errors?.[0]?.field === 'invoiceDocUrl',
+  JSON.stringify(noDoc.json),
+);
 const invZma = await call('POST', `/billing/orders/${moId}/invoices`, {
   token: acc.token,
   body: {
     invoiceNo: '025/29062026/ZMA/GSB',
     invoiceDate: '2026-11-28',
+    invoiceDocUrl: '/uploads/inv.pdf',
     billTo: 'PT ZADIN',
     includePph23: true,
     items: [
@@ -534,6 +578,7 @@ const reuseNo = await call('POST', `/billing/orders/${moId}/invoices`, {
   body: {
     invoiceNo: '025/29062026/ZMA/GSB',
     invoiceDate: '2026-11-28',
+    invoiceDocUrl: '/uploads/inv.pdf',
     billTo: 'PT ZADIN',
     subtotal: 28250000,
     includePph23: true,
@@ -640,6 +685,24 @@ check(
   'non-admin tidak bisa mengubah master yang sudah ada',
   salesMaster.status === 200 && tes1?.subDetail === 'Panamax',
   JSON.stringify(tes1),
+);
+const dupName = await call('POST', '/master/vessel', {
+  token: admin.token,
+  body: { id: 'tes-2', nama: '  mv uji coba ', status: 'Aktif' },
+});
+check(
+  'nama master ganda (beda huruf/spasi) -> 409',
+  dupName.status === 409 && /sudah dipakai/.test(dupName.json.message),
+  JSON.stringify(dupName.json),
+);
+const sameName = await call('POST', '/master/vessel', {
+  token: admin.token,
+  body: { id: 'tes-1', nama: 'MV UJI COBA', subDetail: 'Panamax Edit' },
+});
+check(
+  'edit master dengan namanya sendiri tetap boleh',
+  sameName.status === 200 && sameName.json.data.subDetail === 'Panamax Edit',
+  JSON.stringify(sameName.json),
 );
 const delItem = await call('DELETE', '/master/vessel/tes-1', {
   token: admin.token,
