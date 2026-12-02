@@ -5,6 +5,8 @@
  * - Master data, tarif kontrak & tarif PNBP dari seed-data.json
  *   (disesuaikan dengan Excel "Monrep RKBM PPJK PBM 2026").
  *   Default: data yang sudah ada TIDAK ditimpa, supaya perubahan dari aplikasi tetap aman.
+ *   Di production (NODE_ENV=production), master data hanya diisi bila database masih
+ *   kosong (instalasi baru); bila sudah ada isinya, seed master data dilewati.
  *   `npm run db:seed:sync -- --confirm <nama-database>`: data dengan ID yang sama DIPERBARUI
  *   mengikuti seed-data.json (tidak ada yang dihapus). DIKUNCI:
  *     - ditolak bila NODE_ENV=production (di server, master data dikelola lewat aplikasi),
@@ -326,8 +328,25 @@ async function main() {
     assertSyncAllowed(args);
     backupBeforeSync();
   }
-  await seedMaster(data, sync);
+  if (process.env.NODE_ENV === 'production' && (await hasMasterData())) {
+    // Di server, master data yang sudah ada (mis. hasil pindahan dari laptop) dikelola lewat
+    // aplikasi. Menambah baris seed-data.json bisa membuat tarif dobel dengan ID berbeda.
+    console.log(
+      'Production: master data sudah ada, seed master data dilewati (kelola lewat aplikasi).',
+    );
+  } else {
+    await seedMaster(data, sync);
+  }
   await seedAccounts();
+}
+
+async function hasMasterData(): Promise<boolean> {
+  const counts = await Promise.all([
+    prisma.masterItem.count(),
+    prisma.contractRate.count(),
+    prisma.pnbpPortRate.count(),
+  ]);
+  return counts.some((n) => n > 0);
 }
 
 main()

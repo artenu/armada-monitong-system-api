@@ -126,7 +126,24 @@ export async function serverQuery(sql) {
   }
 }
 
-const stamp = () => {
+/** pg_dump format custom ke `dumpFile`, lalu pastikan file utuh & bisa dibaca pg_restore */
+export function dumpDatabase(dbName, dumpFile) {
+  const { args, env } = libpq(dbName);
+  run(
+    pgBin('pg_dump'),
+    [
+      ...args,
+      '--format=custom',
+      '--no-owner',
+      '--no-privileges',
+      `--file=${dumpFile}`,
+    ],
+    env,
+  );
+  run(pgBin('pg_restore'), ['--list', dumpFile], env);
+}
+
+export const stamp = () => {
   const d = new Date();
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
@@ -189,20 +206,7 @@ export async function createBackup({ label } = {}) {
   const dumpFile = join(backupDir, `${base}.dump`);
 
   const counts = await tableCounts(dbName);
-  const { args, env } = libpq(dbName);
-  run(
-    pgBin('pg_dump'),
-    [
-      ...args,
-      '--format=custom',
-      '--no-owner',
-      '--no-privileges',
-      `--file=${dumpFile}`,
-    ],
-    env,
-  );
-  // Pastikan file dump utuh & bisa dibaca pg_restore
-  run(pgBin('pg_restore'), ['--list', dumpFile], env);
+  dumpDatabase(dbName, dumpFile);
 
   const uploads = mirrorUploads(uploadDir, join(backupDir, 'uploads'));
   writeFileSync(
