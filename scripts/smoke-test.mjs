@@ -1129,12 +1129,35 @@ check(
     fpStill.json.data.status === 'Proses Muat',
   JSON.stringify([fpWrong.json, fpNegative.json, fpNoDsr.json]),
 );
+const fpBadDoc = await call('POST', `/operational/orders/${fpId}/complete`, {
+  token: ops.token,
+  body: {
+    completeDate: '2026-12-02',
+    fleetPairs: pairRows((i) => ({
+      finalDsr: 7000,
+      ...(i === 0 ? { finalDsrDocUrl: 'https://contoh.com/dsr.pdf' } : {}),
+    })),
+  },
+});
+check(
+  'dokumen DSR per armada bukan berkas unggahan -> 422',
+  fpBadDoc.status === 422 &&
+    JSON.stringify(fpBadDoc.json.errors).includes('finalDsrDocUrl'),
+  JSON.stringify(fpBadDoc.json),
+);
+const dsrDoc = '/uploads/3f2b9c1e-6d1a-4c55-9e0b-2a7d8f1c0b11.pdf';
 const fpDone = await call('POST', `/operational/orders/${fpId}/complete`, {
   token: ops.token,
   body: {
     completeDate: '2026-12-02',
     finalDsr: 1, // diabaikan: total dihitung server dari rincian
-    fleetPairs: pairRows((i) => ({ finalDsr: [7300.83, 7300.39][i] })),
+    fleetPairs: pairRows((i) => ({
+      finalDsr: [7300.83, 7300.39][i],
+      // Dokumen DSR opsional: pasangan kedua belum punya dokumen
+      ...(i === 0
+        ? { finalDsrDocUrl: dsrDoc, finalDsrDocName: 'DSR BG 139.pdf' }
+        : {}),
+    })),
   },
 });
 const donePairs = fpDone.json?.data?.fleetPairs ?? [];
@@ -1146,6 +1169,9 @@ check(
     donePairs[0]?.finalDsr === 7300.83 &&
     donePairs[1]?.finalDsr === 7300.39 &&
     donePairs[0]?.position === 'Jetty ADP' &&
+    donePairs[0]?.finalDsrDocUrl === dsrDoc &&
+    donePairs[0]?.finalDsrDocName === 'DSR BG 139.pdf' &&
+    donePairs[1]?.finalDsrDocUrl === undefined &&
     donePairs[1]?.tonnage === 7600,
   JSON.stringify(fpDone.json),
 );

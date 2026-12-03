@@ -6,6 +6,7 @@ import {
   applyFleetFinalDsr,
   applyFleetPositions,
   applyTotalFinalDsr,
+  type FleetFinalDsrInput,
   type FleetPair,
   legacyFleetPairs,
   orderFleetPairs,
@@ -18,7 +19,7 @@ const larus = (): FleetPair[] => [
   { tugBoat: 'TB ROYAL 2', barge: 'BG ROYAL 3002', tonnage: 7500 },
   { tugBoat: 'TB ROYAL 5', barge: 'BG ROYAL 3005', tonnage: 5000 },
 ];
-const rowsOf = (pairs: FleetPair[], dsr: number[]) =>
+const rowsOf = (pairs: FleetPair[], dsr: number[]): FleetFinalDsrInput[] =>
   pairs.map((p, i) => ({
     barge: p.barge,
     tugBoat: p.tugBoat,
@@ -225,6 +226,53 @@ describe('fleet-pairs', () => {
           ctx,
         ),
       ).toThrow(ConflictException);
+    });
+  });
+
+  describe('dokumen DSR per pasangan', () => {
+    const doc = '/uploads/3f2b9c1e-6d1a-4c55-9e0b-2a7d8f1c0b11.pdf';
+
+    it('disimpan per pasangan bersama Final DSR; nama default dari URL', () => {
+      const rows = rowsOf(larus(), [1, 2, 3]);
+      rows[0] = {
+        ...rows[0],
+        finalDsrDocUrl: doc,
+        finalDsrDocName: 'DSR 3001.pdf',
+      };
+      rows[1] = { ...rows[1], finalDsrDocUrl: doc };
+      const { fleetPairs } = applyFleetFinalDsr(larus(), rows, 'JOB-2026-001');
+      expect(fleetPairs[0]).toMatchObject({
+        finalDsrDocUrl: doc,
+        finalDsrDocName: 'DSR 3001.pdf',
+      });
+      expect(fleetPairs[1].finalDsrDocName).toBe(
+        '3f2b9c1e-6d1a-4c55-9e0b-2a7d8f1c0b11.pdf',
+      );
+      // Opsional: pasangan tanpa dokumen tetap boleh selesai
+      expect(fleetPairs[2].finalDsrDocUrl).toBeUndefined();
+    });
+
+    it('tidak dikirim = dokumen lama dipertahankan; "" = dihapus', () => {
+      const stored = larus().map((p) => ({
+        ...p,
+        finalDsrDocUrl: doc,
+        finalDsrDocName: 'lama.pdf',
+      }));
+      const rows = rowsOf(stored, [1, 2, 3]);
+      rows[1] = { ...rows[1], finalDsrDocUrl: '' };
+      const { fleetPairs } = applyFleetFinalDsr(stored, rows, 'JOB-2026-001');
+      expect(fleetPairs[0].finalDsrDocName).toBe('lama.pdf');
+      expect(fleetPairs[1]).not.toHaveProperty('finalDsrDocUrl');
+      expect(fleetPairs[1]).not.toHaveProperty('finalDsrDocName');
+    });
+
+    it('Final DSR total saja tidak menghapus dokumen per pasangan', () => {
+      const stored = larus().map((p) => ({ ...p, finalDsrDocUrl: doc }));
+      expect(
+        applyTotalFinalDsr(stored, 20000)?.every(
+          (p) => p.finalDsrDocUrl === doc,
+        ),
+      ).toBe(true);
     });
   });
 });

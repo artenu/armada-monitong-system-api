@@ -72,6 +72,24 @@ export class FleetFinalDsrDto extends FleetRowDto {
   @IsNumber({}, { message: 'Final DSR tiap armada harus berupa angka' })
   @Min(0, { message: 'Final DSR tiap armada tidak boleh negatif' })
   finalDsr!: number;
+
+  @ApiPropertyOptional({
+    example: '/uploads/3f2b9c1e-6d1a-4c55-9e0b-2a7d8f1c0b11.pdf',
+    description:
+      'Dokumen Draft Survey Report (DSR) pasangan ini, dari POST /files/upload. Tidak dikirim = dokumen tersimpan dipertahankan; "" = dihapus.',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^(\/uploads\/[\w.-]+)?$/, {
+    message: 'Dokumen DSR harus berupa berkas hasil unggah (/uploads/...)',
+  })
+  finalDsrDocUrl?: string;
+
+  @ApiPropertyOptional({ example: 'DSR BG ROYAL 3001.pdf' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  finalDsrDocName?: string;
 }
 
 export class FleetPositionDto extends FleetRowDto {
