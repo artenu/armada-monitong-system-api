@@ -9,9 +9,11 @@ import {
   InvoicesController,
   OperationalController,
   OrdersController,
+  PnbpController,
 } from './orders.controllers.js';
 import { OrdersRepository } from './orders.repository.js';
 import { OrdersService } from './orders.service.js';
+import { PnbpService } from './pnbp.service.js';
 
 /** Satu fitur = siklus hidup order (Sales -> Operasional -> Finance) */
 @Module({
@@ -21,6 +23,7 @@ import { OrdersService } from './orders.service.js';
     OperationalController,
     BillingController,
     InvoicesController,
+    PnbpController,
   ],
   providers: [
     OrdersRepository,
@@ -28,6 +31,7 @@ import { OrdersService } from './orders.service.js';
     OperationalService,
     BillingService,
     InvoicesService,
+    PnbpService,
   ],
 })
 export class OrdersModule {}

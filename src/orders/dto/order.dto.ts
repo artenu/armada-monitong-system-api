@@ -64,7 +64,28 @@ export class FleetRowDto {
   tugBoat!: string;
 }
 
-export class FleetFinalDsrDto extends FleetRowDto {
+/** Dokumen Draft Survey Report (DSR) satu pasangan armada */
+export class FleetDsrDocDto extends FleetRowDto {
+  @ApiPropertyOptional({
+    example: '/uploads/3f2b9c1e-6d1a-4c55-9e0b-2a7d8f1c0b11.pdf',
+    description:
+      'Dokumen Draft Survey Report (DSR) pasangan ini, dari POST /files. Tidak dikirim = dokumen tersimpan dipertahankan; "" = dihapus.',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^(\/uploads\/[\w.-]+)?$/, {
+    message: 'Dokumen DSR harus berupa berkas hasil unggah (/uploads/...)',
+  })
+  finalDsrDocUrl?: string;
+
+  @ApiPropertyOptional({ example: 'DSR BG ROYAL 3001.pdf' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  finalDsrDocName?: string;
+}
+
+export class FleetFinalDsrDto extends FleetDsrDocDto {
   @ApiProperty({
     example: 7300.83,
     description: 'Realisasi muatan pasangan ini (MT)',
@@ -72,6 +93,24 @@ export class FleetFinalDsrDto extends FleetRowDto {
   @IsNumber({}, { message: 'Final DSR tiap armada harus berupa angka' })
   @Min(0, { message: 'Final DSR tiap armada tidak boleh negatif' })
   finalDsr!: number;
+}
+
+/**
+ * Lengkapi dokumen DSR setelah Selesai Muat/Bongkar. Hanya dokumen yang berubah; angka Final DSR
+ * terkunci (field lain di baris diabaikan).
+ */
+export class UpdateDsrDocsDto {
+  @ApiProperty({
+    type: [FleetDsrDocDto],
+    description:
+      'SEMUA pasangan, urut sama dengan data.fleetPairs. Baris tanpa field dokumen = tidak diubah.',
+  })
+  @IsArray({ message: 'Dokumen DSR per armada harus berupa daftar' })
+  @ArrayMinSize(1, { message: 'Dokumen DSR per armada tidak boleh kosong' })
+  @ArrayMaxSize(MAX_FLEET_PAIRS)
+  @ValidateNested({ each: true })
+  @Type(() => FleetDsrDocDto)
+  fleetPairs!: FleetDsrDocDto[];
 }
 
 export class FleetPositionDto extends FleetRowDto {
@@ -273,6 +312,75 @@ export class InvoiceCreateCoreDto {
   @IsNumber({}, { message: 'PNBP harus berupa angka' })
   @Min(0, { message: 'PNBP tidak boleh negatif' })
   pnbpAmount?: number;
+}
+
+/** Estimasi PNBP dari Master Data Tarif PNBP (form Sales / preview) */
+export class PnbpQuoteDto {
+  @ApiProperty({ example: 'LAYANAN PBM' })
+  @IsString({ message: 'Layanan wajib diisi' })
+  @MinLength(1, { message: 'Layanan wajib diisi' })
+  @MaxLength(200)
+  service!: string;
+
+  @ApiPropertyOptional({
+    example: 'Domestik',
+    description: 'Ekspor / Impor / Domestik',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  activityType?: string;
+
+  @ApiPropertyOptional({ example: 9000, description: 'Tonase (MT)' })
+  @IsOptional()
+  @IsNumber({}, { message: 'Tonase harus berupa angka' })
+  @Min(0, { message: 'Tonase tidak boleh negatif' })
+  tonnage?: number;
+
+  @ApiPropertyOptional({ example: 'Muara Berau' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  pod?: string;
+
+  @ApiPropertyOptional({ example: 'Jetty CEP' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  pol?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  kegiatanLokasi?: string;
+
+  @ApiPropertyOptional({ example: 'PT CEP' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  customer?: string;
+
+  @ApiPropertyOptional({ example: 'PT CEP' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  endUser?: string;
+
+  @ApiPropertyOptional({
+    example: 'Public',
+    description: 'Private = PNBP gratis',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  polJettyType?: string;
+
+  @ApiPropertyOptional({ example: 'Batu Bara' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  shipmentType?: string;
 }
 
 export class CancelInvoiceDto {

@@ -29,6 +29,8 @@ import {
   PROTECTED_ORDER_KEYS,
 } from './order-workflow.js';
 import { OrdersRepository } from './orders.repository.js';
+import { pnbpFields, type PnbpQuote } from './pnbp.js';
+import { PnbpService } from './pnbp.service.js';
 
 /** Field yang dihitung/diatur server, tidak diambil dari body ke kolom `data` invoice */
 const INVOICE_COMPUTED_KEYS = [
@@ -48,6 +50,14 @@ const INVOICE_COMPUTED_KEYS = [
   'totalJasa',
   'grandTotal',
   'orderNo',
+  // PNBP dihitung server dari Master Data Tarif PNBP; nilai dari browser diabaikan
+  'includePnbp',
+  'pnbpBarangAmount',
+  'pnbpPengawasanAmount',
+  'pnbpJasaPbmAmount',
+  'pnbpAlatBeratAmount',
+  'totalPnbpReimbursement',
+  'pnbpDetail',
 ] as const;
 
 type InvoiceWithRelations = Invoice & {
@@ -79,10 +89,35 @@ export class InvoicesService {
     private readonly orders: OrdersRepository,
     private readonly audit: AuditService,
     private readonly config: ConfigService,
+    private readonly pnbp: PnbpService,
   ) {}
 
   private today() {
     return toBusinessDate(new Date(), this.config.getOrThrow('APP_TIMEZONE'));
+  }
+
+  /**
+   * PNBP invoice ini: dihitung dari Master Data Tarif PNBP, hanya sekali per order.
+   * `includePnbp` (boolean) dari form; frontend lama yang hanya mengirim `pnbpAmount` > 0 dianggap ikut.
+   */
+  private async resolvePnbp(
+    order: Order,
+    payload: Record<string, unknown>,
+  ): Promise<PnbpQuote | undefined> {
+    const include =
+      typeof payload.includePnbp === 'boolean'
+        ? payload.includePnbp
+        : (finite(payload.pnbpAmount) ?? 0) > 0;
+    if (!include) return undefined;
+    const quote = await this.pnbp.quoteForOrder(order);
+    if (quote.billedIn) {
+      const message = `PNBP order ${order.orderNo} sudah ditagihkan di invoice ${quote.billedIn.invoiceNo}. PNBP hanya ditagih sekali per order; hapus centang "Sertakan Reimbursement PNBP".`;
+      throw new ConflictException({
+        message,
+        errors: [{ field: 'includePnbp', message }],
+      });
+    }
+    return quote;
   }
 
   // ---------- Baca ----------
@@ -160,12 +195,13 @@ export class InvoicesService {
         { field: 'subtotal', message: 'Isi baris item atau subtotal jasa' },
       ]);
     }
+    const pnbp = await this.resolvePnbp(order, payload);
     const totals = calculateInvoice({
       items,
       subtotal: finite(payload.subtotal),
       discount: finite(payload.discount),
       includePph23: payload.includePph23 === true,
-      pnbpAmount: finite(payload.pnbpAmount),
+      pnbpAmount: pnbp?.total ?? 0,
     });
     if (subtotalMismatch(totals, finite(payload.subtotal))) {
       const rp = (v: number | Prisma.Decimal) =>
@@ -193,11 +229,28 @@ export class InvoicesService {
               amount: totals.subtotal,
             },
           ];
-    const extra = Object.fromEntries(
-      Object.entries(payload).filter(
-        ([k]) => !(INVOICE_COMPUTED_KEYS as readonly string[]).includes(k),
+    const extra: Record<string, unknown> = {
+      ...Object.fromEntries(
+        Object.entries(payload).filter(
+          ([k]) => !(INVOICE_COMPUTED_KEYS as readonly string[]).includes(k),
+        ),
       ),
-    );
+      includePnbp: pnbp !== undefined,
+      ...pnbpFields(pnbp),
+      ...(pnbp
+        ? {
+            pnbpDetail: {
+              portName: pnbp.portName,
+              activity: pnbp.activity,
+              tonnage: pnbp.tonnage,
+              free: pnbp.free,
+              freeReason: pnbp.freeReason ?? null,
+              hasMasterRate: pnbp.hasMasterRate,
+              lines: pnbp.lines,
+            },
+          }
+        : {}),
+    };
 
     let created: InvoiceWithRelations;
     try {
@@ -375,7 +428,33 @@ export class InvoicesService {
           .map(pick)
           .filter((d): d is Date => d !== null)
           .sort((a, b) => +b - +a)[0] ?? null;
+      // Dokumen invoice resmi disimpan di `data` tiap invoice; tabel Billing membacanya dari order
+      const docOf = (i: Invoice) => {
+        const data = (i.data ?? {}) as Record<string, unknown>;
+        const url =
+          typeof data.invoiceDocUrl === 'string'
+            ? data.invoiceDocUrl.trim()
+            : '';
+        const name =
+          typeof data.invoiceDocName === 'string' && data.invoiceDocName.trim()
+            ? data.invoiceDocName.trim()
+            : url.split('/').pop();
+        return url ? { invoiceDocUrl: url, invoiceDocName: name } : {};
+      };
+      const latestDoc = [...active]
+        .reverse()
+        .map(docOf)
+        .find((d) => d.invoiceDocUrl);
+      // Rincian PNBP order = invoice aktif yang memuat PNBP (maksimal satu per order)
+      const pnbpInvoice = active.find((i) => num(i.pnbpAmount) > 0);
+      const pnbpData = (pnbpInvoice?.data ?? {}) as Record<string, unknown>;
+      const pnbpOf = (k: string) => finite(pnbpData[k]) ?? 0;
       const summary = {
+        pnbpBarangAmount: pnbpOf('pnbpBarangAmount'),
+        pnbpPengawasanAmount: pnbpOf('pnbpPengawasanAmount'),
+        pnbpJasaPbmAmount: pnbpOf('pnbpJasaPbmAmount'),
+        totalPnbpReimbursement: num(pnbpInvoice?.pnbpAmount),
+        pnbpInvoiceNo: pnbpInvoice?.invoiceNo ?? null,
         invoices: invoices.map((i) => ({
           id: i.id,
           invoiceNo: i.invoiceNo,
@@ -383,7 +462,11 @@ export class InvoicesService {
           status: i.status,
           invoiceDate: day(i.invoiceDate),
           grandTotal: num(i.grandTotal),
+          pnbpAmount: num(i.pnbpAmount),
+          ...docOf(i),
         })),
+        invoiceDocUrl: latestDoc?.invoiceDocUrl ?? null,
+        invoiceDocName: latestDoc?.invoiceDocName ?? null,
         invoiceNo: active.length
           ? active.map((i) => i.invoiceNo).join(', ')
           : null,

@@ -348,6 +348,80 @@ const recvEarly = await call('PATCH', `/billing/orders/${orderId}/received`, {
   body: {},
 });
 check('diterima sebelum invoice -> 409', recvEarly.status === 409);
+
+// PNBP otomatis dari Master Data Tarif PNBP (keputusan PO 3 Des 2026).
+// Order PBM Domestik, POD PLTU Paiton (tidak ada tarif) -> POL Muara Berau, Final DSR 7.450,5 MT:
+// 7.450,5 x 700 = 5.215.350; x 58,94 = 439.132; x 62,31 = 464.241 -> 6.118.723
+const PNBP_ORDER = 6118723;
+const pnbpOrder = await call('GET', `/billing/orders/${orderId}/pnbp`, {
+  token: acc.token,
+});
+check(
+  'PNBP order dari Master PNBP (POD tanpa tarif -> POL Muara Berau)',
+  pnbpOrder.json?.data?.total === PNBP_ORDER &&
+    pnbpOrder.json.data.portName === 'Muara Berau' &&
+    pnbpOrder.json.data.lines.length === 3 &&
+    pnbpOrder.json.data.lines[0].amount === 5215350 &&
+    pnbpOrder.json.data.billedIn === null,
+  JSON.stringify(pnbpOrder.json),
+);
+const quoteRkbm = await call('POST', '/billing/pnbp/quote', {
+  token: sales.token,
+  body: {
+    service: 'LAYANAN RKBM MUAT/BONGKAR/MUAT & BONGKAR',
+    activityType: 'Ekspor',
+    tonnage: 10000,
+    pol: 'Jetty BET',
+    pod: 'Muara Jawa',
+  },
+});
+check(
+  'estimasi PNBP RKBM (sales): barang 50% saja',
+  quoteRkbm.status === 200 &&
+    quoteRkbm.json.data.lines.length === 1 &&
+    quoteRkbm.json.data.lines[0].ratePerTon === 700 &&
+    quoteRkbm.json.data.total === 7000000,
+  JSON.stringify(quoteRkbm.json),
+);
+const quoteFree = await call('POST', '/billing/pnbp/quote', {
+  token: sales.token,
+  body: {
+    service: 'LAYANAN PBM',
+    tonnage: 5000,
+    pol: 'Jetty CEP',
+    pod: 'Muara Berau',
+    endUser: 'PT CEP',
+  },
+});
+const quoteCustoms = await call('POST', '/billing/pnbp/quote', {
+  token: acc.token,
+  body: {
+    service: 'JASA PENGAWASAN KEPABEANAN & COO',
+    tonnage: 5000,
+    pod: 'Muara Berau',
+  },
+});
+check(
+  'jetty milik End User gratis; Kepabeanan tanpa PNBP',
+  quoteFree.json?.data?.free === true &&
+    quoteFree.json.data.total === 0 &&
+    quoteCustoms.json?.data?.applicable === false &&
+    quoteCustoms.json.data.total === 0,
+  JSON.stringify([quoteFree.json, quoteCustoms.json]),
+);
+const quoteOps = await call('POST', '/billing/pnbp/quote', {
+  token: ops.token,
+  body: { service: 'LAYANAN PBM' },
+});
+const quoteBad = await call('POST', '/billing/pnbp/quote', {
+  token: sales.token,
+  body: { service: '', tonnage: -5 },
+});
+check(
+  'estimasi PNBP: ops -> 403, payload salah -> 422',
+  quoteOps.status === 403 && quoteBad.status === 422,
+  JSON.stringify([quoteOps.status, quoteBad.status]),
+);
 const invoice = await call('POST', `/billing/orders/${orderId}/invoice`, {
   token: acc.token,
   body: {
@@ -370,16 +444,38 @@ check(
   JSON.stringify(invoice.json),
 );
 check(
-  'PPN, PPh 23 & total dihitung server (sama dengan invoice asli)',
+  'PPN, PPh 23, PNBP & total dihitung server (PNBP browser 1.000.000 diabaikan)',
   invoice.json?.data?.ppnAmount === 83725372 &&
     invoice.json.data.pph23Amount === 15222795 &&
-    invoice.json.data.totalInvoice === 829642327 + 1000000 &&
+    invoice.json.data.totalInvoice === 829642327 + PNBP_ORDER &&
+    invoice.json.data.totalPnbpReimbursement === PNBP_ORDER &&
+    invoice.json.data.pnbpBarangAmount === 5215350 &&
     invoice.json.data.invoices?.length === 1,
   JSON.stringify({
     ppn: invoice.json?.data?.ppnAmount,
     pph: invoice.json?.data?.pph23Amount,
     total: invoice.json?.data?.totalInvoice,
   }),
+);
+const pnbpTwice = await call('POST', `/billing/orders/${orderId}/invoices`, {
+  token: acc.token,
+  body: {
+    invoiceNo: 'INV/2026/11/001-B',
+    invoiceDate: '2026-11-27',
+    invoiceDocUrl: '/uploads/inv.pdf',
+    subtotal: 1000,
+    includePnbp: true,
+  },
+});
+const pnbpAfter = await call('GET', `/billing/orders/${orderId}/pnbp`, {
+  token: acc.token,
+});
+check(
+  'PNBP ditagih dua kali di order yang sama -> 409; billedIn terisi',
+  pnbpTwice.status === 409 &&
+    pnbpTwice.json.errors?.[0]?.field === 'includePnbp' &&
+    pnbpAfter.json?.data?.billedIn?.invoiceNo === 'INV/2026/11/001',
+  JSON.stringify([pnbpTwice.json, pnbpAfter.json?.data?.billedIn]),
 );
 const recv = await call('PATCH', `/billing/orders/${orderId}/received`, {
   token: acc.token,
@@ -480,6 +576,14 @@ check(
     invPtb.json.data.items.length === 1 &&
     invPtb.json.data.noDebitNote === 'DN-UJI',
   JSON.stringify(invPtb.json),
+);
+const moAfterInv = await call('GET', `/orders/${moId}`, { token: acc.token });
+check(
+  'dokumen invoice tampil di order (link tabel Billing + per invoice)',
+  moAfterInv.json?.data?.invoiceDocUrl === '/uploads/inv.pdf' &&
+    moAfterInv.json.data.invoiceDocName === 'inv.pdf' &&
+    moAfterInv.json.data.invoices?.[0]?.invoiceDocUrl === '/uploads/inv.pdf',
+  JSON.stringify(moAfterInv.json?.data),
 );
 const dupNo = await call('POST', `/billing/orders/${moId}/invoices`, {
   token: acc.token,
@@ -1129,12 +1233,35 @@ check(
     fpStill.json.data.status === 'Proses Muat',
   JSON.stringify([fpWrong.json, fpNegative.json, fpNoDsr.json]),
 );
+const fpBadDoc = await call('POST', `/operational/orders/${fpId}/complete`, {
+  token: ops.token,
+  body: {
+    completeDate: '2026-12-02',
+    fleetPairs: pairRows((i) => ({
+      finalDsr: 7000,
+      ...(i === 0 ? { finalDsrDocUrl: 'https://contoh.com/dsr.pdf' } : {}),
+    })),
+  },
+});
+check(
+  'dokumen DSR per armada bukan berkas unggahan -> 422',
+  fpBadDoc.status === 422 &&
+    JSON.stringify(fpBadDoc.json.errors).includes('finalDsrDocUrl'),
+  JSON.stringify(fpBadDoc.json),
+);
+const dsrDoc = '/uploads/3f2b9c1e-6d1a-4c55-9e0b-2a7d8f1c0b11.pdf';
 const fpDone = await call('POST', `/operational/orders/${fpId}/complete`, {
   token: ops.token,
   body: {
     completeDate: '2026-12-02',
     finalDsr: 1, // diabaikan: total dihitung server dari rincian
-    fleetPairs: pairRows((i) => ({ finalDsr: [7300.83, 7300.39][i] })),
+    fleetPairs: pairRows((i) => ({
+      finalDsr: [7300.83, 7300.39][i],
+      // Dokumen DSR opsional: pasangan kedua belum punya dokumen
+      ...(i === 0
+        ? { finalDsrDocUrl: dsrDoc, finalDsrDocName: 'DSR BG 139.pdf' }
+        : {}),
+    })),
   },
 });
 const donePairs = fpDone.json?.data?.fleetPairs ?? [];
@@ -1146,8 +1273,42 @@ check(
     donePairs[0]?.finalDsr === 7300.83 &&
     donePairs[1]?.finalDsr === 7300.39 &&
     donePairs[0]?.position === 'Jetty ADP' &&
+    donePairs[0]?.finalDsrDocUrl === dsrDoc &&
+    donePairs[0]?.finalDsrDocName === 'DSR BG 139.pdf' &&
+    donePairs[1]?.finalDsrDocUrl === undefined &&
     donePairs[1]?.tonnage === 7600,
   JSON.stringify(fpDone.json),
+);
+const dsrDoc2 = '/uploads/9a8b7c6d-1111-4222-8333-444455556666.pdf';
+const fpDocs = await call('PUT', `/operational/orders/${fpId}/dsr-docs`, {
+  token: ops.token,
+  body: {
+    fleetPairs: pairRows((i) => ({
+      finalDsr: 1, // diabaikan: angka DSR terkunci
+      ...(i === 1
+        ? { finalDsrDocUrl: dsrDoc2, finalDsrDocName: 'DSR BG 150.pdf' }
+        : {}),
+    })),
+  },
+});
+const docPairs = fpDocs.json?.data?.fleetPairs ?? [];
+check(
+  'lengkapi dokumen DSR setelah selesai: dokumen bertambah, angka & status tetap',
+  fpDocs.status === 200 &&
+    docPairs[0]?.finalDsrDocUrl === dsrDoc &&
+    docPairs[1]?.finalDsrDocUrl === dsrDoc2 &&
+    docPairs[1]?.finalDsr === 7300.39 &&
+    fpDocs.json.data.finalDsr === 14601.22 &&
+    fpDocs.json.data.status === 'Siap Ditagihkan',
+  JSON.stringify(fpDocs.json),
+);
+const fpDocsSales = await call('PUT', `/operational/orders/${fpId}/dsr-docs`, {
+  token: sales.token,
+  body: { fleetPairs: pairRows(() => ({})) },
+});
+check(
+  'sales tidak bisa melengkapi dokumen DSR -> 403',
+  fpDocsSales.status === 403,
 );
 
 console.log('\n[Quick add master dari form order]');
@@ -1277,6 +1438,15 @@ const posSales = await call('PUT', `/operational/orders/${trkId}/position`, {
   body: { position: 'Jetty ADP' },
 });
 check('sales tidak bisa update lokasi -> 403', posSales.status === 403);
+const docsNotDone = await call('PUT', `/operational/orders/${trkId}/dsr-docs`, {
+  token: ops.token,
+  body: { fleetPairs: [{ barge: 'BG A', tugBoat: 'TB A' }] },
+});
+check(
+  'lengkapi dokumen DSR sebelum Selesai Muat -> 409',
+  docsNotDone.status === 409,
+  JSON.stringify(docsNotDone.json),
+);
 const legacy = await call('POST', '/orders', {
   token: sales.token,
   body: {

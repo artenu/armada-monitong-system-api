@@ -8,7 +8,7 @@ import {
 /**
  * Satu pasangan Tug Boat + Tongkang (RKBM / Kepabeanan mode Tongkang), disimpan di `data.fleetPairs`.
  * Sales mengisi barge, tugBoat, dan estimasi `tonnage`. Operasional menambah realisasi per pasangan:
- * `finalDsr` saat Selesai Muat/Bongkar, dan posisi beserta riwayatnya dari Dashboard / Tracking Lokasi.
+ * `finalDsr` + dokumen DSR saat Selesai Muat/Bongkar, dan posisi beserta riwayatnya dari Dashboard / Tracking Lokasi.
  * Setiap pasangan membawa muatannya sendiri (Monrep RKBM: satu baris per tongkang), sedangkan
  * order tetap satu: satu SK, selesai sekaligus, `finalDsr` order = jumlah semua pasangan.
  */
@@ -19,6 +19,9 @@ export interface FleetPair {
   tonnage?: number;
   /** Realisasi muatan pasangan ini (MT) */
   finalDsr?: number;
+  /** Dokumen Draft Survey Report (DSR) pasangan ini, diunggah saat Selesai Muat/Bongkar (opsional) */
+  finalDsrDocName?: string;
+  finalDsrDocUrl?: string;
   position?: string;
   positionUpdatedAt?: string;
   positionHistory?: PositionHistoryEntry[];
@@ -31,7 +34,13 @@ export interface FleetRowRef {
   tugBoat: string;
 }
 
-export interface FleetFinalDsrInput extends FleetRowRef {
+/** Dokumen DSR satu pasangan. Tidak dikirim = dokumen tersimpan dipertahankan; "" = dihapus */
+export interface FleetDsrDocInput extends FleetRowRef {
+  finalDsrDocUrl?: string;
+  finalDsrDocName?: string;
+}
+
+export interface FleetFinalDsrInput extends FleetDsrDocInput {
   finalDsr: number;
 }
 
@@ -132,6 +141,23 @@ const assertSameFleet = (
   }
 };
 
+/** Terapkan dokumen DSR kiriman klien ke satu pasangan */
+const withDsrDoc = (pair: FleetPair, row: FleetDsrDocInput): FleetPair => {
+  if (row.finalDsrDocUrl === undefined) {
+    return pair;
+  }
+  const url = row.finalDsrDocUrl.trim();
+  if (!url) {
+    const { finalDsrDocUrl: _url, finalDsrDocName: _name, ...rest } = pair;
+    return rest;
+  }
+  return {
+    ...pair,
+    finalDsrDocUrl: url,
+    finalDsrDocName: textOf(row.finalDsrDocName) ?? url.split('/').pop(),
+  };
+};
+
 /**
  * Selesai Muat/Bongkar dengan Final DSR per pasangan. Total order dihitung server dari baris.
  * Order lama tanpa `fleetPairs` tersimpan: baris kiriman menjadi daftar pasangannya.
@@ -148,10 +174,9 @@ export const applyFleetFinalDsr = (
     stored.length > 0
       ? stored
       : rows.map((r) => ({ barge: r.barge.trim(), tugBoat: r.tugBoat.trim() }));
-  const fleetPairs = base.map((pair, i) => ({
-    ...pair,
-    finalDsr: roundMt(rows[i].finalDsr),
-  }));
+  const fleetPairs = base.map((pair, i) =>
+    withDsrDoc({ ...pair, finalDsr: roundMt(rows[i].finalDsr) }, rows[i]),
+  );
   const finalDsr = roundMt(
     fleetPairs.reduce((sum, p) => sum + (p.finalDsr ?? 0), 0),
   );
@@ -164,6 +189,27 @@ export const applyFleetFinalDsr = (
     ]);
   }
   return { fleetPairs, finalDsr };
+};
+
+/**
+ * Lengkapi dokumen DSR setelah Selesai Muat/Bongkar. Hanya dokumen yang berubah; angka Final DSR,
+ * posisi, dan data lain pasangan tetap.
+ */
+export const applyFleetDsrDocs = (
+  stored: FleetPair[],
+  rows: FleetDsrDocInput[],
+  orderNo: string,
+): FleetPair[] => {
+  if (stored.length === 0) {
+    throw validationException([
+      {
+        field: 'fleetPairs',
+        message: `Order ${orderNo} tidak memiliki daftar pasangan Tug Boat & Tongkang.`,
+      },
+    ]);
+  }
+  assertSameFleet(stored, rows, orderNo);
+  return stored.map((pair, i) => withDsrDoc(pair, rows[i]));
 };
 
 /**
