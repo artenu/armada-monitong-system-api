@@ -375,6 +375,23 @@ export class InvoicesService {
           .map(pick)
           .filter((d): d is Date => d !== null)
           .sort((a, b) => +b - +a)[0] ?? null;
+      // Dokumen invoice resmi disimpan di `data` tiap invoice; tabel Billing membacanya dari order
+      const docOf = (i: Invoice) => {
+        const data = (i.data ?? {}) as Record<string, unknown>;
+        const url =
+          typeof data.invoiceDocUrl === 'string'
+            ? data.invoiceDocUrl.trim()
+            : '';
+        const name =
+          typeof data.invoiceDocName === 'string' && data.invoiceDocName.trim()
+            ? data.invoiceDocName.trim()
+            : url.split('/').pop();
+        return url ? { invoiceDocUrl: url, invoiceDocName: name } : {};
+      };
+      const latestDoc = [...active]
+        .reverse()
+        .map(docOf)
+        .find((d) => d.invoiceDocUrl);
       const summary = {
         invoices: invoices.map((i) => ({
           id: i.id,
@@ -383,7 +400,10 @@ export class InvoicesService {
           status: i.status,
           invoiceDate: day(i.invoiceDate),
           grandTotal: num(i.grandTotal),
+          ...docOf(i),
         })),
+        invoiceDocUrl: latestDoc?.invoiceDocUrl ?? null,
+        invoiceDocName: latestDoc?.invoiceDocName ?? null,
         invoiceNo: active.length
           ? active.map((i) => i.invoiceNo).join(', ')
           : null,

@@ -481,6 +481,14 @@ check(
     invPtb.json.data.noDebitNote === 'DN-UJI',
   JSON.stringify(invPtb.json),
 );
+const moAfterInv = await call('GET', `/orders/${moId}`, { token: acc.token });
+check(
+  'dokumen invoice tampil di order (link tabel Billing + per invoice)',
+  moAfterInv.json?.data?.invoiceDocUrl === '/uploads/inv.pdf' &&
+    moAfterInv.json.data.invoiceDocName === 'inv.pdf' &&
+    moAfterInv.json.data.invoices?.[0]?.invoiceDocUrl === '/uploads/inv.pdf',
+  JSON.stringify(moAfterInv.json?.data),
+);
 const dupNo = await call('POST', `/billing/orders/${moId}/invoices`, {
   token: acc.token,
   body: {
