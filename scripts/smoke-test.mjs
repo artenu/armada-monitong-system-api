@@ -348,6 +348,80 @@ const recvEarly = await call('PATCH', `/billing/orders/${orderId}/received`, {
   body: {},
 });
 check('diterima sebelum invoice -> 409', recvEarly.status === 409);
+
+// PNBP otomatis dari Master Data Tarif PNBP (keputusan PO 3 Des 2026).
+// Order PBM Domestik, POD PLTU Paiton (tidak ada tarif) -> POL Muara Berau, Final DSR 7.450,5 MT:
+// 7.450,5 x 700 = 5.215.350; x 58,94 = 439.132; x 62,31 = 464.241 -> 6.118.723
+const PNBP_ORDER = 6118723;
+const pnbpOrder = await call('GET', `/billing/orders/${orderId}/pnbp`, {
+  token: acc.token,
+});
+check(
+  'PNBP order dari Master PNBP (POD tanpa tarif -> POL Muara Berau)',
+  pnbpOrder.json?.data?.total === PNBP_ORDER &&
+    pnbpOrder.json.data.portName === 'Muara Berau' &&
+    pnbpOrder.json.data.lines.length === 3 &&
+    pnbpOrder.json.data.lines[0].amount === 5215350 &&
+    pnbpOrder.json.data.billedIn === null,
+  JSON.stringify(pnbpOrder.json),
+);
+const quoteRkbm = await call('POST', '/billing/pnbp/quote', {
+  token: sales.token,
+  body: {
+    service: 'LAYANAN RKBM MUAT/BONGKAR/MUAT & BONGKAR',
+    activityType: 'Ekspor',
+    tonnage: 10000,
+    pol: 'Jetty BET',
+    pod: 'Muara Jawa',
+  },
+});
+check(
+  'estimasi PNBP RKBM (sales): barang 50% saja',
+  quoteRkbm.status === 200 &&
+    quoteRkbm.json.data.lines.length === 1 &&
+    quoteRkbm.json.data.lines[0].ratePerTon === 700 &&
+    quoteRkbm.json.data.total === 7000000,
+  JSON.stringify(quoteRkbm.json),
+);
+const quoteFree = await call('POST', '/billing/pnbp/quote', {
+  token: sales.token,
+  body: {
+    service: 'LAYANAN PBM',
+    tonnage: 5000,
+    pol: 'Jetty CEP',
+    pod: 'Muara Berau',
+    endUser: 'PT CEP',
+  },
+});
+const quoteCustoms = await call('POST', '/billing/pnbp/quote', {
+  token: acc.token,
+  body: {
+    service: 'JASA PENGAWASAN KEPABEANAN & COO',
+    tonnage: 5000,
+    pod: 'Muara Berau',
+  },
+});
+check(
+  'jetty milik End User gratis; Kepabeanan tanpa PNBP',
+  quoteFree.json?.data?.free === true &&
+    quoteFree.json.data.total === 0 &&
+    quoteCustoms.json?.data?.applicable === false &&
+    quoteCustoms.json.data.total === 0,
+  JSON.stringify([quoteFree.json, quoteCustoms.json]),
+);
+const quoteOps = await call('POST', '/billing/pnbp/quote', {
+  token: ops.token,
+  body: { service: 'LAYANAN PBM' },
+});
+const quoteBad = await call('POST', '/billing/pnbp/quote', {
+  token: sales.token,
+  body: { service: '', tonnage: -5 },
+});
+check(
+  'estimasi PNBP: ops -> 403, payload salah -> 422',
+  quoteOps.status === 403 && quoteBad.status === 422,
+  JSON.stringify([quoteOps.status, quoteBad.status]),
+);
 const invoice = await call('POST', `/billing/orders/${orderId}/invoice`, {
   token: acc.token,
   body: {
@@ -370,16 +444,38 @@ check(
   JSON.stringify(invoice.json),
 );
 check(
-  'PPN, PPh 23 & total dihitung server (sama dengan invoice asli)',
+  'PPN, PPh 23, PNBP & total dihitung server (PNBP browser 1.000.000 diabaikan)',
   invoice.json?.data?.ppnAmount === 83725372 &&
     invoice.json.data.pph23Amount === 15222795 &&
-    invoice.json.data.totalInvoice === 829642327 + 1000000 &&
+    invoice.json.data.totalInvoice === 829642327 + PNBP_ORDER &&
+    invoice.json.data.totalPnbpReimbursement === PNBP_ORDER &&
+    invoice.json.data.pnbpBarangAmount === 5215350 &&
     invoice.json.data.invoices?.length === 1,
   JSON.stringify({
     ppn: invoice.json?.data?.ppnAmount,
     pph: invoice.json?.data?.pph23Amount,
     total: invoice.json?.data?.totalInvoice,
   }),
+);
+const pnbpTwice = await call('POST', `/billing/orders/${orderId}/invoices`, {
+  token: acc.token,
+  body: {
+    invoiceNo: 'INV/2026/11/001-B',
+    invoiceDate: '2026-11-27',
+    invoiceDocUrl: '/uploads/inv.pdf',
+    subtotal: 1000,
+    includePnbp: true,
+  },
+});
+const pnbpAfter = await call('GET', `/billing/orders/${orderId}/pnbp`, {
+  token: acc.token,
+});
+check(
+  'PNBP ditagih dua kali di order yang sama -> 409; billedIn terisi',
+  pnbpTwice.status === 409 &&
+    pnbpTwice.json.errors?.[0]?.field === 'includePnbp' &&
+    pnbpAfter.json?.data?.billedIn?.invoiceNo === 'INV/2026/11/001',
+  JSON.stringify([pnbpTwice.json, pnbpAfter.json?.data?.billedIn]),
 );
 const recv = await call('PATCH', `/billing/orders/${orderId}/received`, {
   token: acc.token,

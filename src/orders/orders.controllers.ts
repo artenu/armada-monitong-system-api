@@ -20,12 +20,14 @@ import {
   CompleteOperationDto,
   ConfirmPaymentDto,
   MarkReceivedDto,
+  PnbpQuoteDto,
   UpdateDsrDocsDto,
   UpdatePositionDto,
 } from './dto/order.dto.js';
 import { InvoicesService } from './invoices.service.js';
 import { OperationalService } from './operational.service.js';
 import { OrdersService } from './orders.service.js';
+import { PnbpService } from './pnbp.service.js';
 
 /** Body fleksibel: objek OrderItem/payload dari frontend (field baru otomatis tersimpan) */
 const FLEXIBLE_BODY = {
@@ -150,11 +152,21 @@ export class BillingController {
   constructor(
     private readonly billing: BillingService,
     private readonly invoices: InvoicesService,
+    private readonly pnbp: PnbpService,
   ) {}
 
   @Get()
   findAll() {
     return this.billing.findAll();
+  }
+
+  /**
+   * Rincian PNBP order dari Master Data Tarif PNBP (tonase = Final DSR). `billedIn` = invoice
+   * aktif yang sudah memuat PNBP (PNBP hanya ditagih sekali per order).
+   */
+  @Get(':id/pnbp')
+  pnbpForOrder(@Param('id') id: string) {
+    return this.pnbp.quoteForOrderNo(id);
   }
 
   /** Semua invoice milik satu order */
@@ -274,5 +286,20 @@ export class InvoicesController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.invoices.cancel(id, dto.reason, user);
+  }
+}
+
+@ApiTags('Billing')
+@ApiBearerAuth()
+@Roles('sales', 'sales_ops', 'finance')
+@Controller('billing/pnbp')
+export class PnbpController {
+  constructor(private readonly pnbp: PnbpService) {}
+
+  /** Estimasi PNBP untuk form order (Sales) dari Master Data Tarif PNBP */
+  @Post('quote')
+  @HttpCode(200)
+  quote(@Body() dto: PnbpQuoteDto) {
+    return this.pnbp.quote(PnbpService.inputOfDto(dto));
   }
 }

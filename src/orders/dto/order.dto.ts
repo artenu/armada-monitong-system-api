@@ -314,6 +314,75 @@ export class InvoiceCreateCoreDto {
   pnbpAmount?: number;
 }
 
+/** Estimasi PNBP dari Master Data Tarif PNBP (form Sales / preview) */
+export class PnbpQuoteDto {
+  @ApiProperty({ example: 'LAYANAN PBM' })
+  @IsString({ message: 'Layanan wajib diisi' })
+  @MinLength(1, { message: 'Layanan wajib diisi' })
+  @MaxLength(200)
+  service!: string;
+
+  @ApiPropertyOptional({
+    example: 'Domestik',
+    description: 'Ekspor / Impor / Domestik',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  activityType?: string;
+
+  @ApiPropertyOptional({ example: 9000, description: 'Tonase (MT)' })
+  @IsOptional()
+  @IsNumber({}, { message: 'Tonase harus berupa angka' })
+  @Min(0, { message: 'Tonase tidak boleh negatif' })
+  tonnage?: number;
+
+  @ApiPropertyOptional({ example: 'Muara Berau' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  pod?: string;
+
+  @ApiPropertyOptional({ example: 'Jetty CEP' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  pol?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  kegiatanLokasi?: string;
+
+  @ApiPropertyOptional({ example: 'PT CEP' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  customer?: string;
+
+  @ApiPropertyOptional({ example: 'PT CEP' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  endUser?: string;
+
+  @ApiPropertyOptional({
+    example: 'Public',
+    description: 'Private = PNBP gratis',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  polJettyType?: string;
+
+  @ApiPropertyOptional({ example: 'Batu Bara' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  shipmentType?: string;
+}
+
 export class CancelInvoiceDto {
   @ApiProperty({ example: 'Salah input nomor invoice' })
   @IsString({ message: 'Alasan pembatalan wajib diisi' })
