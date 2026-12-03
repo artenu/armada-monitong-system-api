@@ -76,7 +76,7 @@ export class FleetFinalDsrDto extends FleetRowDto {
   @ApiPropertyOptional({
     example: '/uploads/3f2b9c1e-6d1a-4c55-9e0b-2a7d8f1c0b11.pdf',
     description:
-      'Dokumen Draft Survey Report (DSR) pasangan ini, dari POST /files/upload. Tidak dikirim = dokumen tersimpan dipertahankan; "" = dihapus.',
+      'Dokumen Draft Survey Report (DSR) pasangan ini, dari POST /files. Tidak dikirim = dokumen tersimpan dipertahankan; "" = dihapus.',
   })
   @IsOptional()
   @IsString()
