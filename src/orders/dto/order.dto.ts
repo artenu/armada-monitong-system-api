@@ -64,15 +64,8 @@ export class FleetRowDto {
   tugBoat!: string;
 }
 
-export class FleetFinalDsrDto extends FleetRowDto {
-  @ApiProperty({
-    example: 7300.83,
-    description: 'Realisasi muatan pasangan ini (MT)',
-  })
-  @IsNumber({}, { message: 'Final DSR tiap armada harus berupa angka' })
-  @Min(0, { message: 'Final DSR tiap armada tidak boleh negatif' })
-  finalDsr!: number;
-
+/** Dokumen Draft Survey Report (DSR) satu pasangan armada */
+export class FleetDsrDocDto extends FleetRowDto {
   @ApiPropertyOptional({
     example: '/uploads/3f2b9c1e-6d1a-4c55-9e0b-2a7d8f1c0b11.pdf',
     description:
@@ -90,6 +83,34 @@ export class FleetFinalDsrDto extends FleetRowDto {
   @IsString()
   @MaxLength(300)
   finalDsrDocName?: string;
+}
+
+export class FleetFinalDsrDto extends FleetDsrDocDto {
+  @ApiProperty({
+    example: 7300.83,
+    description: 'Realisasi muatan pasangan ini (MT)',
+  })
+  @IsNumber({}, { message: 'Final DSR tiap armada harus berupa angka' })
+  @Min(0, { message: 'Final DSR tiap armada tidak boleh negatif' })
+  finalDsr!: number;
+}
+
+/**
+ * Lengkapi dokumen DSR setelah Selesai Muat/Bongkar. Hanya dokumen yang berubah; angka Final DSR
+ * terkunci (field lain di baris diabaikan).
+ */
+export class UpdateDsrDocsDto {
+  @ApiProperty({
+    type: [FleetDsrDocDto],
+    description:
+      'SEMUA pasangan, urut sama dengan data.fleetPairs. Baris tanpa field dokumen = tidak diubah.',
+  })
+  @IsArray({ message: 'Dokumen DSR per armada harus berupa daftar' })
+  @ArrayMinSize(1, { message: 'Dokumen DSR per armada tidak boleh kosong' })
+  @ArrayMaxSize(MAX_FLEET_PAIRS)
+  @ValidateNested({ each: true })
+  @Type(() => FleetDsrDocDto)
+  fleetPairs!: FleetDsrDocDto[];
 }
 
 export class FleetPositionDto extends FleetRowDto {

@@ -20,6 +20,7 @@ import {
   CompleteOperationDto,
   ConfirmPaymentDto,
   MarkReceivedDto,
+  UpdateDsrDocsDto,
   UpdatePositionDto,
 } from './dto/order.dto.js';
 import { InvoicesService } from './invoices.service.js';
@@ -116,6 +117,17 @@ export class OperationalController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.operational.updatePosition(id, dto, user);
+  }
+
+  /** Lengkapi dokumen DSR per pasangan armada setelah Selesai Muat/Bongkar (angka DSR terkunci) */
+  @Put(':id/dsr-docs')
+  @ResponseMessage('Dokumen DSR berhasil disimpan')
+  updateDsrDocs(
+    @Param('id') id: string,
+    @Body() dto: UpdateDsrDocsDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.operational.updateDsrDocs(id, dto, user);
   }
 
   @Post(':id/complete')

@@ -1175,6 +1175,37 @@ check(
     donePairs[1]?.tonnage === 7600,
   JSON.stringify(fpDone.json),
 );
+const dsrDoc2 = '/uploads/9a8b7c6d-1111-4222-8333-444455556666.pdf';
+const fpDocs = await call('PUT', `/operational/orders/${fpId}/dsr-docs`, {
+  token: ops.token,
+  body: {
+    fleetPairs: pairRows((i) => ({
+      finalDsr: 1, // diabaikan: angka DSR terkunci
+      ...(i === 1
+        ? { finalDsrDocUrl: dsrDoc2, finalDsrDocName: 'DSR BG 150.pdf' }
+        : {}),
+    })),
+  },
+});
+const docPairs = fpDocs.json?.data?.fleetPairs ?? [];
+check(
+  'lengkapi dokumen DSR setelah selesai: dokumen bertambah, angka & status tetap',
+  fpDocs.status === 200 &&
+    docPairs[0]?.finalDsrDocUrl === dsrDoc &&
+    docPairs[1]?.finalDsrDocUrl === dsrDoc2 &&
+    docPairs[1]?.finalDsr === 7300.39 &&
+    fpDocs.json.data.finalDsr === 14601.22 &&
+    fpDocs.json.data.status === 'Siap Ditagihkan',
+  JSON.stringify(fpDocs.json),
+);
+const fpDocsSales = await call('PUT', `/operational/orders/${fpId}/dsr-docs`, {
+  token: sales.token,
+  body: { fleetPairs: pairRows(() => ({})) },
+});
+check(
+  'sales tidak bisa melengkapi dokumen DSR -> 403',
+  fpDocsSales.status === 403,
+);
 
 console.log('\n[Quick add master dari form order]');
 const qa = await call('POST', '/master/vessel', {
@@ -1303,6 +1334,15 @@ const posSales = await call('PUT', `/operational/orders/${trkId}/position`, {
   body: { position: 'Jetty ADP' },
 });
 check('sales tidak bisa update lokasi -> 403', posSales.status === 403);
+const docsNotDone = await call('PUT', `/operational/orders/${trkId}/dsr-docs`, {
+  token: ops.token,
+  body: { fleetPairs: [{ barge: 'BG A', tugBoat: 'TB A' }] },
+});
+check(
+  'lengkapi dokumen DSR sebelum Selesai Muat -> 409',
+  docsNotDone.status === 409,
+  JSON.stringify(docsNotDone.json),
+);
 const legacy = await call('POST', '/orders', {
   token: sales.token,
   body: {

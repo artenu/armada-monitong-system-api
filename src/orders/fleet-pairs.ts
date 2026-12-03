@@ -34,11 +34,14 @@ export interface FleetRowRef {
   tugBoat: string;
 }
 
-export interface FleetFinalDsrInput extends FleetRowRef {
-  finalDsr: number;
-  /** Tidak dikirim = dokumen tersimpan dipertahankan; "" = dihapus */
+/** Dokumen DSR satu pasangan. Tidak dikirim = dokumen tersimpan dipertahankan; "" = dihapus */
+export interface FleetDsrDocInput extends FleetRowRef {
   finalDsrDocUrl?: string;
   finalDsrDocName?: string;
+}
+
+export interface FleetFinalDsrInput extends FleetDsrDocInput {
+  finalDsr: number;
 }
 
 export interface FleetPositionInput extends FleetRowRef {
@@ -139,7 +142,7 @@ const assertSameFleet = (
 };
 
 /** Terapkan dokumen DSR kiriman klien ke satu pasangan */
-const withDsrDoc = (pair: FleetPair, row: FleetFinalDsrInput): FleetPair => {
+const withDsrDoc = (pair: FleetPair, row: FleetDsrDocInput): FleetPair => {
   if (row.finalDsrDocUrl === undefined) {
     return pair;
   }
@@ -186,6 +189,27 @@ export const applyFleetFinalDsr = (
     ]);
   }
   return { fleetPairs, finalDsr };
+};
+
+/**
+ * Lengkapi dokumen DSR setelah Selesai Muat/Bongkar. Hanya dokumen yang berubah; angka Final DSR,
+ * posisi, dan data lain pasangan tetap.
+ */
+export const applyFleetDsrDocs = (
+  stored: FleetPair[],
+  rows: FleetDsrDocInput[],
+  orderNo: string,
+): FleetPair[] => {
+  if (stored.length === 0) {
+    throw validationException([
+      {
+        field: 'fleetPairs',
+        message: `Order ${orderNo} tidak memiliki daftar pasangan Tug Boat & Tongkang.`,
+      },
+    ]);
+  }
+  assertSameFleet(stored, rows, orderNo);
+  return stored.map((pair, i) => withDsrDoc(pair, rows[i]));
 };
 
 /**

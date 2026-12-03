@@ -3,6 +3,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import {
+  applyFleetDsrDocs,
   applyFleetFinalDsr,
   applyFleetPositions,
   applyTotalFinalDsr,
@@ -273,6 +274,32 @@ describe('fleet-pairs', () => {
           (p) => p.finalDsrDocUrl === doc,
         ),
       ).toBe(true);
+    });
+  });
+
+  describe('applyFleetDsrDocs (lengkapi dokumen setelah selesai)', () => {
+    const doc = '/uploads/a1b2c3.pdf';
+    const done = (): FleetPair[] =>
+      larus().map((p, i) => ({ ...p, finalDsr: [7000, 7100, 4900][i] }));
+    const refs = (pairs: FleetPair[]) =>
+      pairs.map((p) => ({ barge: p.barge, tugBoat: p.tugBoat }));
+
+    it('hanya dokumen yang berubah; angka Final DSR tetap', () => {
+      const rows = refs(done());
+      rows[1] = { ...rows[1], finalDsrDocUrl: doc } as (typeof rows)[number];
+      const result = applyFleetDsrDocs(done(), rows, 'JOB-2026-001');
+      expect(result.map((p) => p.finalDsr)).toEqual([7000, 7100, 4900]);
+      expect(result[1].finalDsrDocUrl).toBe(doc);
+      expect(result[0].finalDsrDocUrl).toBeUndefined();
+    });
+
+    it('daftar armada beda -> 409; order tanpa pasangan -> 422', () => {
+      expect(() =>
+        applyFleetDsrDocs(done(), refs(done()).slice(0, 2), 'JOB-2026-001'),
+      ).toThrow(ConflictException);
+      expect(() => applyFleetDsrDocs([], [], 'JOB-2026-001')).toThrow(
+        UnprocessableEntityException,
+      );
     });
   });
 });

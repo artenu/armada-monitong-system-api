@@ -8,10 +8,12 @@ import {
 } from '../common/validation.js';
 import type {
   CompleteOperationDto,
+  UpdateDsrDocsDto,
   UpdatePositionDto,
 } from './dto/order.dto.js';
 import { OperationalCoreDto } from './dto/order.dto.js';
 import {
+  applyFleetDsrDocs,
   applyFleetFinalDsr,
   applyFleetPositions,
   applyTotalFinalDsr,
@@ -189,6 +191,31 @@ export class OperationalService {
       ...(fleetRows
         ? { fleetPositions: fleetRows.map((r) => textOf(r.position) ?? null) }
         : {}),
+    });
+    return this.orders.toResponse(updated);
+  }
+
+  /**
+   * Lengkapi dokumen DSR per pasangan setelah Selesai Muat/Bongkar (dokumen dari surveyor sering
+   * datang belakangan). Angka Final DSR dan status order tidak berubah.
+   */
+  async updateDsrDocs(orderNo: string, dto: UpdateDsrDocsDto, user: AuthUser) {
+    const order = await this.orders.getOrThrow(orderNo);
+    this.assertSentToOps(order.status, orderNo);
+    const stored = (order.data ?? {}) as Record<string, unknown>;
+    if (!textOf(stored.vesselCompleteDate)) {
+      throw new ConflictException(
+        `Order ${orderNo} belum Selesai Muat/Bongkar. Unggah dokumen DSR lewat modal Selesai Muat.`,
+      );
+    }
+    const fleetPairs = applyFleetDsrDocs(
+      orderFleetPairs(stored),
+      dto.fleetPairs,
+      orderNo,
+    );
+    const updated = await this.orders.update(order, { fleetPairs });
+    await this.audit.record(user, 'order.dsr_docs_update', 'order', orderNo, {
+      dsrDocs: fleetPairs.map((p) => p.finalDsrDocName ?? null),
     });
     return this.orders.toResponse(updated);
   }
