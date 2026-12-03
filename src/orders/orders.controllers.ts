@@ -20,6 +20,7 @@ import {
   CompleteOperationDto,
   ConfirmPaymentDto,
   MarkReceivedDto,
+  UpdatePositionDto,
 } from './dto/order.dto.js';
 import { InvoicesService } from './invoices.service.js';
 import { OperationalService } from './operational.service.js';
@@ -104,6 +105,17 @@ export class OperationalController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.operational.update(id, body, user);
+  }
+
+  /** Update lokasi armada dari Dashboard / Tracking Lokasi (Update Ops tidak mengubah lokasi) */
+  @Put(':id/position')
+  @ResponseMessage('Lokasi armada berhasil diperbarui')
+  updatePosition(
+    @Param('id') id: string,
+    @Body() dto: UpdatePositionDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.operational.updatePosition(id, dto, user);
   }
 
   @Post(':id/complete')

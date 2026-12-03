@@ -258,7 +258,7 @@ check(
 );
 const opsUpdate = await call('PUT', `/operational/orders/${orderId}`, {
   token: ops.token,
-  body: { position: 'Muara Berau', agentPhone: '0812', mooringPic: 'Pak Budi' },
+  body: { agentPhone: '0812', mooringPic: 'Pak Budi' },
 });
 check(
   'update ops -> Proses Muat + field baru tersimpan',
@@ -269,7 +269,6 @@ check(
 const triggerIncomplete = await call('PUT', `/operational/orders/${orderId}`, {
   token: salesOps.token,
   body: {
-    position: 'Muara Berau',
     status: 'Siap Ditagihkan',
     sofDocName: 'sof.pdf',
     sofDocUrl: '/uploads/x.pdf',
@@ -286,7 +285,6 @@ check(
 const trigger = await call('PUT', `/operational/orders/${orderId}`, {
   token: salesOps.token,
   body: {
-    position: 'Muara Berau',
     status: 'Siap Ditagihkan',
     sofDocName: 'sof.pdf',
     sofDocUrl: '/uploads/x.pdf',
@@ -301,11 +299,24 @@ check(
 );
 const illegal = await call('PUT', `/operational/orders/${orderId}`, {
   token: ops.token,
-  body: { position: 'x', status: 'Lunas' },
+  body: { status: 'Lunas' },
 });
 check(
   'ops tidak bisa set Lunas / mundurkan status finance',
   illegal.json?.data?.status === 'Siap Ditagihkan',
+);
+const posBilling = await call(
+  'PUT',
+  `/operational/orders/${orderId}/position`,
+  {
+    token: ops.token,
+    body: { position: 'Muara Berau' },
+  },
+);
+check(
+  'update lokasi order tahap penagihan -> 409',
+  posBilling.status === 409,
+  JSON.stringify(posBilling.json),
 );
 const complete = await call('POST', `/operational/orders/${orderId}/complete`, {
   token: ops.token,
@@ -798,6 +809,67 @@ check(
     usdRate.json.data.locationRates?.[0]?.pbmRatePerTon === 0.8,
   JSON.stringify(usdRate.json),
 );
+
+console.log('\n[Kontrak per End Customer]');
+const rkbm = 'LAYANAN RKBM MUAT/BONGKAR/MUAT & BONGKAR';
+const ecBody = (endCustomer, extra = {}) => ({
+  customerName: 'PT UJI EC',
+  customerId: 'UJIEC',
+  service: rkbm,
+  location: 'Jetty CEP',
+  endCustomer,
+  rkbmMuatPerTon: 250,
+  ...extra,
+});
+const ecA = await call('POST', '/master/contract-rates', {
+  token: admin.token,
+  body: ecBody('PT KS'),
+});
+const ecB = await call('POST', '/master/contract-rates', {
+  token: admin.token,
+  body: ecBody('PT MP'),
+});
+check(
+  'satu customer, 2 kontrak RKBM lokasi sama dengan End Customer berbeda -> boleh',
+  ecA.status === 200 && ecB.status === 200,
+  JSON.stringify([ecA.json, ecB.json]),
+);
+const ecDup = await call('POST', '/master/contract-rates', {
+  token: admin.token,
+  body: ecBody(' pt ks ', { location: 'Semua Lokasi' }),
+});
+check(
+  'kontrak aktif kedua dengan Customer+Layanan+End Customer sama & lokasi bertumpuk -> 409',
+  ecDup.status === 409 &&
+    String(ecDup.json.message).includes(ecA.json.data?.id),
+  JSON.stringify(ecDup.json),
+);
+const ecInactive = await call('POST', '/master/contract-rates', {
+  token: admin.token,
+  body: ecBody('PT KS', { status: 'Nonaktif' }),
+});
+check(
+  'kontrak duplikat berstatus Nonaktif boleh disimpan',
+  ecInactive.status === 200,
+  JSON.stringify(ecInactive.json),
+);
+const ecEdit = await call('POST', '/master/contract-rates', {
+  token: admin.token,
+  body: ecBody('PT KS', { id: ecA.json.data?.id, rkbmMuatPerTon: 260 }),
+});
+check(
+  'mengubah kontrak itu sendiri tidak dianggap bertabrakan',
+  ecEdit.status === 200,
+  JSON.stringify(ecEdit.json),
+);
+for (const r of [ecA, ecB, ecInactive]) {
+  if (r.json.data?.id) {
+    await call('DELETE', `/master/contract-rates/${r.json.data.id}`, {
+      token: admin.token,
+    });
+  }
+}
+
 await call('DELETE', `/master/contract-rates/${usdRate.json.data.id}`, {
   token: admin.token,
 });
@@ -937,11 +1009,145 @@ const fpId = fpOrder.json.data.id;
 await call('POST', `/orders/${fpId}/send-to-ops`, { token: sales.token });
 const fpOps = await call('PUT', `/operational/orders/${fpId}`, {
   token: ops.token,
-  body: { position: 'Jetty ADP', positionUpdatedAt: '2026-11-30T10:00' },
+  body: { rkbmDocName: 'sk-rkbm.pdf', rkbmDocUrl: '/uploads/sk-rkbm.pdf' },
 });
 check(
   'update operasional tidak menimpa fleetPairs',
   fpOps.status === 200 && samePairs(fpOps.json.data.fleetPairs),
+);
+
+console.log('\n[Final DSR & posisi per pasangan armada (RKBM)]');
+const pairRows = (extra) =>
+  fleetPairs.map((p, i) => ({
+    barge: p.barge,
+    tugBoat: p.tugBoat,
+    ...extra(i),
+  }));
+const fpForged = await call('PUT', `/operational/orders/${fpId}`, {
+  token: ops.token,
+  body: { fleetPairs: [{ barge: 'BG PALSU', tugBoat: 'TB PALSU' }] },
+});
+check(
+  'Operasional tidak bisa mengganti daftar armada milik Sales',
+  fpForged.status === 200 && samePairs(fpForged.json.data.fleetPairs),
+);
+const fpPos = await call('PUT', `/operational/orders/${fpId}/position`, {
+  token: ops.token,
+  body: {
+    fleetPositions: pairRows((i) => ({
+      position: i === 0 ? 'Muara Berau Anchorage' : '',
+      positionUpdatedAt: '2026-12-01T08:00',
+    })),
+  },
+});
+const fpPairs = fpPos.json?.data?.fleetPairs ?? [];
+check(
+  'posisi per pasangan tersimpan + riwayat; baris kosong tidak diubah',
+  fpPos.status === 200 &&
+    fpPairs[0]?.position === 'Muara Berau Anchorage' &&
+    fpPairs[0]?.positionHistory?.length === 1 &&
+    fpPairs[0].positionHistory[0].updatedBy !== undefined &&
+    fpPairs[1]?.position === undefined &&
+    fpPos.json.data.fleetPositions === undefined &&
+    fpPairs[1]?.tonnage === 7600,
+  JSON.stringify(fpPos.json),
+);
+const fpPosStale = await call('PUT', `/operational/orders/${fpId}/position`, {
+  token: ops.token,
+  body: {
+    fleetPositions: [
+      {
+        barge: fleetPairs[0].barge,
+        tugBoat: fleetPairs[0].tugBoat,
+        position: 'X',
+      },
+    ],
+  },
+});
+check(
+  'posisi per armada dari layar usang (jumlah beda) -> 409',
+  fpPosStale.status === 409,
+);
+const fpViaOps = await call('PUT', `/operational/orders/${fpId}`, {
+  token: ops.token,
+  body: {
+    fleetPositions: pairRows(() => ({ position: 'Jetty ADP' })),
+  },
+});
+check(
+  'Update Ops tidak bisa mengubah posisi per armada -> 422',
+  fpViaOps.status === 422,
+  JSON.stringify(fpViaOps.json),
+);
+const fpAll = await call('PUT', `/operational/orders/${fpId}/position`, {
+  token: ops.token,
+  body: {
+    position: 'Jetty ADP',
+    positionUpdatedAt: '2026-12-01T12:00',
+    notes: 'Sandar',
+  },
+});
+const fpAllPairs = fpAll.json?.data?.fleetPairs ?? [];
+check(
+  'posisi order tanpa rincian -> diterapkan ke semua pasangan + riwayat',
+  fpAll.status === 200 &&
+    fpAll.json.data.position === 'Jetty ADP' &&
+    fpAll.json.data.status === fpPos.json.data.status &&
+    fpAllPairs.length === fleetPairs.length &&
+    fpAllPairs.every((p) => p.position === 'Jetty ADP') &&
+    fpAllPairs[0].positionHistory?.length === 2 &&
+    fpAllPairs[0].positionHistory[1].notes === 'Sandar',
+  JSON.stringify(fpAll.json),
+);
+const fpWrong = await call('POST', `/operational/orders/${fpId}/complete`, {
+  token: ops.token,
+  body: {
+    completeDate: '2026-12-02',
+    fleetPairs: pairRows(() => ({ finalDsr: 7000 })).map((r, i) =>
+      i === 1 ? { ...r, barge: 'BG. LAIN' } : r,
+    ),
+  },
+});
+const fpNegative = await call('POST', `/operational/orders/${fpId}/complete`, {
+  token: ops.token,
+  body: {
+    completeDate: '2026-12-02',
+    fleetPairs: pairRows((i) => ({ finalDsr: i === 0 ? -1 : 7000 })),
+  },
+});
+const fpNoDsr = await call('POST', `/operational/orders/${fpId}/complete`, {
+  token: ops.token,
+  body: { completeDate: '2026-12-02' },
+});
+const fpStill = await call('GET', `/orders/${fpId}`, { token: ops.token });
+check(
+  'Final DSR per armada: tongkang beda -> 409, negatif -> 422, tanpa DSR -> 422, status tetap',
+  fpWrong.status === 409 &&
+    fpNegative.status === 422 &&
+    fpNegative.json?.errors?.some((e) => e.field.startsWith('fleetPairs')) &&
+    fpNoDsr.status === 422 &&
+    fpStill.json.data.status === 'Proses Muat',
+  JSON.stringify([fpWrong.json, fpNegative.json, fpNoDsr.json]),
+);
+const fpDone = await call('POST', `/operational/orders/${fpId}/complete`, {
+  token: ops.token,
+  body: {
+    completeDate: '2026-12-02',
+    finalDsr: 1, // diabaikan: total dihitung server dari rincian
+    fleetPairs: pairRows((i) => ({ finalDsr: [7300.83, 7300.39][i] })),
+  },
+});
+const donePairs = fpDone.json?.data?.fleetPairs ?? [];
+check(
+  'selesai muat sekaligus: Final DSR per armada + total dihitung server',
+  fpDone.status === 200 &&
+    fpDone.json.data.status === 'Siap Ditagihkan' &&
+    fpDone.json.data.finalDsr === 14601.22 &&
+    donePairs[0]?.finalDsr === 7300.83 &&
+    donePairs[1]?.finalDsr === 7300.39 &&
+    donePairs[0]?.position === 'Jetty ADP' &&
+    donePairs[1]?.tonnage === 7600,
+  JSON.stringify(fpDone.json),
 );
 
 console.log('\n[Quick add master dari form order]');
@@ -1004,16 +1210,16 @@ const trk = await call('POST', '/orders', {
 });
 const trkId = trk.json.data.id;
 await call('POST', `/orders/${trkId}/send-to-ops`, { token: sales.token });
-const pos1 = await call('PUT', `/operational/orders/${trkId}`, {
+const pos1 = await call('PUT', `/operational/orders/${trkId}/position`, {
   token: ops.token,
   body: { position: 'Jetty ADP', positionUpdatedAt: '2026-11-27T08:00' },
 });
-const pos2 = await call('PUT', `/operational/orders/${trkId}`, {
+const pos2 = await call('PUT', `/operational/orders/${trkId}/position`, {
   token: ops.token,
   body: {
     position: 'Muara Berau',
     positionUpdatedAt: '2026-11-27T14:30',
-    operationalNotes: 'Sandar',
+    notes: 'Sandar',
     positionHistory: [{ position: 'PALSU', timestamp: 'x' }],
   },
 });
@@ -1039,6 +1245,80 @@ const pos3 = await call('PUT', `/operational/orders/${trkId}`, {
 check(
   'update tanpa posisi tidak mengubah log',
   pos3.json?.data?.positionHistory?.length === 2,
+);
+const opsSame = await call('PUT', `/operational/orders/${trkId}`, {
+  token: ops.token,
+  body: { position: 'Muara Berau', mooringPic: 'Pak Andi' },
+});
+check(
+  'Update Ops dengan posisi sama (form lama) tetap tersimpan, log tidak berubah',
+  opsSame.status === 200 &&
+    opsSame.json.data.mooringPic === 'Pak Andi' &&
+    opsSame.json.data.positionHistory?.length === 2,
+  JSON.stringify(opsSame.json),
+);
+const opsMove = await call('PUT', `/operational/orders/${trkId}`, {
+  token: ops.token,
+  body: { position: 'Jetty ADP' },
+});
+check(
+  'Update Ops dengan posisi berbeda -> 422 (lokasi lewat Dashboard / Tracking)',
+  opsMove.status === 422 &&
+    JSON.stringify(opsMove.json).includes('Tracking Lokasi'),
+  JSON.stringify(opsMove.json),
+);
+const posEmpty = await call('PUT', `/operational/orders/${trkId}/position`, {
+  token: ops.token,
+  body: { position: '  ' },
+});
+check('update lokasi tanpa posisi -> 422', posEmpty.status === 422);
+const posSales = await call('PUT', `/operational/orders/${trkId}/position`, {
+  token: sales.token,
+  body: { position: 'Jetty ADP' },
+});
+check('sales tidak bisa update lokasi -> 403', posSales.status === 403);
+const legacy = await call('POST', '/orders', {
+  token: sales.token,
+  body: {
+    customer: 'PT ADP',
+    service: 'LAYANAN RKBM MUAT/BONGKAR/MUAT & BONGKAR',
+    bargeNomination: 'BG LAMA 1, BG LAMA 2',
+    tugBoat: 'TB LAMA 1, TB LAMA 2',
+  },
+});
+const legacyId = legacy.json.data.id;
+await call('POST', `/orders/${legacyId}/send-to-ops`, { token: sales.token });
+const legacyPos = await call(
+  'PUT',
+  `/operational/orders/${legacyId}/position`,
+  {
+    token: ops.token,
+    body: {
+      fleetPositions: [
+        { barge: 'BG LAMA 1', tugBoat: 'TB LAMA 1', position: 'Muara Jawa' },
+        { barge: 'BG LAMA 2', tugBoat: 'TB LAMA 2', position: '' },
+      ],
+    },
+  },
+);
+check(
+  'order lama tanpa fleetPairs: posisi per pasangan dari teks tongkang/tug boat',
+  legacyPos.status === 200 &&
+    legacyPos.json.data.fleetPairs?.length === 2 &&
+    legacyPos.json.data.fleetPairs[0].position === 'Muara Jawa' &&
+    legacyPos.json.data.fleetPairs[1].position === undefined,
+  JSON.stringify(legacyPos.json),
+);
+const posAdmin = await call('PUT', `/operational/orders/${trkId}/position`, {
+  token: admin.token,
+  body: { position: 'Jetty ADP', positionUpdatedAt: '2026-11-28T09:00' },
+});
+check(
+  'admin bisa update lokasi; status order tidak berubah',
+  posAdmin.status === 200 &&
+    posAdmin.json.data.positionHistory?.length === 3 &&
+    posAdmin.json.data.status === opsSame.json.data.status,
+  JSON.stringify(posAdmin.json),
 );
 
 console.log('\n[Users]');

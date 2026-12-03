@@ -16,6 +16,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import pg from 'pg';
 
@@ -60,7 +61,7 @@ function libpq(dbName) {
   };
 }
 
-/** Cari pg_dump/pg_restore: PG_BIN_DIR -> PATH -> C:\Program Files\PostgreSQL\<terbaru>\bin */
+/** Cari pg_dump/pg_restore/psql: PG_BIN_DIR -> PATH -> C:\Program Files\PostgreSQL\<terbaru>\bin */
 export function pgBin(name) {
   const exe = process.platform === 'win32' ? `${name}.exe` : name;
   const dirs = [];
@@ -82,8 +83,12 @@ export function pgBin(name) {
   );
 }
 
-function run(bin, args, env) {
-  const res = spawnSync(bin, args, { env, encoding: 'utf8' });
+function run(bin, args, env = process.env) {
+  const res = spawnSync(bin, args, {
+    env,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
   if (res.status !== 0) {
     throw new Error(
       `${bin} gagal (exit ${res.status}): ${res.stderr || res.error?.message || ''}`.trim(),
@@ -126,7 +131,47 @@ export async function serverQuery(sql) {
   }
 }
 
-const stamp = () => {
+/** pg_dump format custom ke `dumpFile`, lalu pastikan file utuh & bisa dibaca pg_restore */
+export function dumpDatabase(dbName, dumpFile) {
+  const { args, env } = libpq(dbName);
+  run(
+    pgBin('pg_dump'),
+    [
+      ...args,
+      '--format=custom',
+      '--no-owner',
+      '--no-privileges',
+      `--file=${dumpFile}`,
+    ],
+    env,
+  );
+  run(pgBin('pg_restore'), ['--list', dumpFile], env);
+}
+
+/**
+ * Skrip SQL biasa (INSERT, tanpa owner/hak akses, dibersihkan dengan makePortable) untuk dibuka di
+ * Query Tool pgAdmin pada PostgreSQL mana pun. Mengembalikan jumlah baris yang dibuang.
+ */
+export function dumpPortableSql(dbName, sqlFile) {
+  const { args, env } = libpq(dbName);
+  run(
+    pgBin('pg_dump'),
+    [
+      ...args,
+      '--format=plain',
+      '--inserts',
+      '--no-owner',
+      '--no-privileges',
+      `--file=${sqlFile}`,
+    ],
+    env,
+  );
+  const portable = makePortable(readFileSync(sqlFile, 'utf8'));
+  writeFileSync(sqlFile, portable.sql);
+  return portable.removed;
+}
+
+export const stamp = () => {
   const d = new Date();
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
@@ -189,20 +234,7 @@ export async function createBackup({ label } = {}) {
   const dumpFile = join(backupDir, `${base}.dump`);
 
   const counts = await tableCounts(dbName);
-  const { args, env } = libpq(dbName);
-  run(
-    pgBin('pg_dump'),
-    [
-      ...args,
-      '--format=custom',
-      '--no-owner',
-      '--no-privileges',
-      `--file=${dumpFile}`,
-    ],
-    env,
-  );
-  // Pastikan file dump utuh & bisa dibaca pg_restore
-  run(pgBin('pg_restore'), ['--list', dumpFile], env);
+  dumpDatabase(dbName, dumpFile);
 
   const uploads = mirrorUploads(uploadDir, join(backupDir, 'uploads'));
   writeFileSync(
@@ -229,14 +261,62 @@ export async function createBackup({ label } = {}) {
   };
 }
 
-/** Pulihkan file dump ke database `dbName` (DROP + CREATE). Hati-hati: isi lama hilang. */
+/**
+ * Baris skrip restore yang dibuang agar dump bisa dipulihkan di PostgreSQL mana pun:
+ * - `ALTER TABLE ... ALTER COLUMN ... SET (pg_attver=N)`: opsi kolom yang ditempelkan otomatis oleh
+ *   image Docker development (postgres:18, Debian 18.7) ke setiap kolom. PostgreSQL lain (mis.
+ *   installer Windows di server kantor) menolaknya: `unrecognized parameter "pg_attver"`.
+ *   Opsi ini bukan data; server yang mengenalnya memasangnya lagi sendiri.
+ * - `\restrict` / `\unrestrict`: meta-command pengaman dari pg_dump 18, tidak diperlukan di sini.
+ */
+export const NON_PORTABLE_LINE =
+  /^(ALTER TABLE ONLY \S+ ALTER COLUMN \S+ SET \(pg_attver=\d+\);|\\(un)?restrict \S+)$/;
+
+/** Buang baris NON_PORTABLE_LINE dari skrip SQL; mengembalikan jumlah baris yang dibuang */
+export function makePortable(sql) {
+  let removed = 0;
+  const kept = sql.split(/\r?\n/).filter((line) => {
+    if (!NON_PORTABLE_LINE.test(line)) return true;
+    removed++;
+    return false;
+  });
+  return { sql: kept.join('\n'), removed };
+}
+
+/**
+ * Pulihkan file dump ke database `dbName` (DROP + CREATE). Hati-hati: isi lama hilang.
+ * Dump diubah dulu menjadi skrip SQL, dibersihkan (makePortable), lalu dijalankan psql dalam
+ * satu transaksi: bila ada satu error, tidak ada yang tersimpan.
+ */
 export async function restoreInto(dumpFile, dbName) {
-  await serverQuery(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
-  await serverQuery(`CREATE DATABASE "${dbName}"`);
-  const { args, env } = libpq(dbName);
-  run(
-    pgBin('pg_restore'),
-    [...args, '--no-owner', '--no-privileges', '--exit-on-error', dumpFile],
-    env,
+  const script = join(
+    tmpdir(),
+    `armada-restore-${process.pid}-${Date.now()}.sql`,
   );
+  try {
+    run(pgBin('pg_restore'), [
+      '--no-owner',
+      '--no-privileges',
+      `--file=${script}`,
+      dumpFile,
+    ]);
+    writeFileSync(script, makePortable(readFileSync(script, 'utf8')).sql);
+    await serverQuery(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
+    await serverQuery(`CREATE DATABASE "${dbName}"`);
+    const { args, env } = libpq(dbName);
+    run(
+      pgBin('psql'),
+      [
+        ...args,
+        '--no-psqlrc',
+        '--quiet',
+        '--single-transaction',
+        '--set=ON_ERROR_STOP=1',
+        `--file=${script}`,
+      ],
+      env,
+    );
+  } finally {
+    if (existsSync(script)) unlinkSync(script);
+  }
 }
