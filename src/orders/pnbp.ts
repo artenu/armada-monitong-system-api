@@ -4,7 +4,10 @@
  *
  * - Hanya layanan PBM dan RKBM.
  * - PBM  : barang (Ekspor/Impor vs Domestik) + pengawasan + jasa PBM, per MT.
- * - RKBM : barang 50% (dibulatkan ke rupiah), tanpa pengawasan & tanpa jasa PBM.
+ * - RKBM : 2 reimbursement (rumus user 5 Des 2026), tanpa pengawasan:
+ *          Jasa Barang Muatan = tonase x Rp 350 (Lokal) / Rp 700 (Ekspor/Impor), tetap, tidak dari Master;
+ *          Jasa PBM Muatan    = tonase x tarif jasa PBM Master (Muara Berau 62,31 = 6.231 x 1%),
+ *          sesuai invoice asli INV AMP PNBP 29 Jul 2026 (7.500 MT -> 2.625.000 + 467.325).
  * - Gratis: jetty private (dipilih di order, atau jetty milik End User) dan customer BUP (PTB).
  * - Lokasi: POD -> POL -> Lokasi Kegiatan; lokasi pertama yang terdaftar di Master PNBP dipakai.
  */
@@ -73,6 +76,12 @@ export interface PnbpQuote {
 
 /** Tarif pengawasan batu split bila Master PNBP tidak mengisinya (Muara Berau, MOM 24 Nov 2026) */
 export const DEFAULT_PENGAWASAN_BATU_SPLIT = 353.75;
+
+/** RKBM: tarif Jasa Barang Muatan per MT, tetap (rumus user 5 Des 2026) */
+export const RKBM_BARANG_PER_TON = {
+  Domestik: 350,
+  'Ekspor/Impor': 700,
+} as const;
 
 const norm = (v: string | undefined) =>
   (v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -145,13 +154,15 @@ const endUserTokens = (
  * Jetty milik End User = PNBP gratis. Sama dengan deteksi otomatis di form order frontend:
  * nama lokasi mengandung "Jetty" (bukan "Public"/"Umum") dan memuat kode/nama/inisial End User,
  * atau secara eksplisit "Private".
+ * RKBM hanya melihat POD (keputusan 5 Des 2026): POL Jetty CEP dengan POD PLTU Paiton tetap berbayar.
+ * Layanan lain (PBM): POL, POD, lalu Lokasi Kegiatan.
  */
 export const privateJettyOf = (
   input: PnbpInput,
   customers: readonly PnbpCustomer[],
 ): string | undefined => {
   const tokens = endUserTokens(input.endUser, customers);
-  for (const port of [input.pol, input.pod, input.kegiatanLokasi]) {
+  for (const port of jettyCandidates(input)) {
     const name = (port ?? '').trim();
     const upper = name.toUpperCase();
     if (!name || upper.includes('PUBLIC') || upper.includes('UMUM')) continue;
@@ -171,6 +182,12 @@ export const privateJettyOf = (
   }
   return undefined;
 };
+
+/** Lokasi yang dicek untuk Jetty Private: RKBM hanya POD, layanan lain POL -> POD -> Lokasi Kegiatan */
+const jettyCandidates = (input: PnbpInput) =>
+  serviceKind(input.service) === 'rkbm'
+    ? [input.pod]
+    : [input.pol, input.pod, input.kegiatanLokasi];
 
 const isBup = (customer?: string) => /\bPTB\b/i.test(customer ?? '');
 
@@ -201,7 +218,7 @@ export const quotePnbp = (
 
   const privateJetty =
     input.polJettyType === 'Private'
-      ? (input.pol ?? '').trim() || 'Jetty Private'
+      ? (jettyCandidates(input)[0] ?? '').trim() || 'Jetty Private'
       : privateJettyOf(input, customers);
   if (privateJetty) {
     return {
@@ -228,19 +245,26 @@ export const quotePnbp = (
 
   const barangFull =
     (intl ? found.barangEksporPerTon : found.barangDomestikPerTon) ?? 0;
+  const pbmRate = found.pbmPerTon ?? 0;
   const lines: PnbpLine[] = [];
   if (kind === 'rkbm') {
-    const rate = new D(barangFull)
-      .mul(0.5)
-      .toDecimalPlaces(0, D.ROUND_HALF_UP)
-      .toNumber();
-    lines.push({
-      key: 'barang',
-      label: `PNBP Jasa Barang 50% (${base.activity})`,
-      ratePerTon: rate,
-      tonnage,
-      amount: amountOf(tonnage, rate),
-    });
+    const barangRate = RKBM_BARANG_PER_TON[base.activity];
+    lines.push(
+      {
+        key: 'barang',
+        label: `PNBP Jasa Barang Muatan (${base.activity})`,
+        ratePerTon: barangRate,
+        tonnage,
+        amount: amountOf(tonnage, barangRate),
+      },
+      {
+        key: 'jasaPbm',
+        label: 'PNBP Jasa PBM Muatan',
+        ratePerTon: pbmRate,
+        tonnage,
+        amount: amountOf(tonnage, pbmRate),
+      },
+    );
   } else {
     const batuSplit = /batu\s*split/i.test(input.shipmentType ?? '');
     const pengawasan = batuSplit
@@ -266,9 +290,9 @@ export const quotePnbp = (
       {
         key: 'jasaPbm',
         label: 'PNBP Jasa PBM',
-        ratePerTon: found.pbmPerTon ?? 0,
+        ratePerTon: pbmRate,
         tonnage,
-        amount: amountOf(tonnage, found.pbmPerTon ?? 0),
+        amount: amountOf(tonnage, pbmRate),
       },
     );
   }

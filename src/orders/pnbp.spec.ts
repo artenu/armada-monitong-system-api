@@ -119,40 +119,31 @@ describe('quotePnbp', () => {
     expect(q.lines[1]).toMatchObject({ ratePerTon: 353.75, amount: 353_750 });
   });
 
-  it('RKBM: barang 50%, tanpa pengawasan & jasa PBM', () => {
-    const domestik = quotePnbp(
-      {
-        service: RKBM,
-        activityType: 'Domestik',
-        tonnage: 15_480,
-        pol: 'Jetty BET',
-        pod: 'Muara Berau',
-        endUser: 'PT KS',
-      },
-      RATES,
-      CUSTOMERS,
-    );
-    expect(domestik.lines).toEqual([
-      expect.objectContaining({
-        key: 'barang',
-        ratePerTon: 350,
-        amount: 5_418_000,
-      }),
+  it('RKBM rumus user (contoh 7.500 MT): barang 350/700 tetap + jasa PBM 62,31 (= invoice INV AMP PNBP)', () => {
+    const base = { service: RKBM, tonnage: 7500, pod: 'Muara Berau' };
+    const lokal = quotePnbp({ ...base, activityType: 'Domestik' }, RATES);
+    // Sama dengan invoice asli MV Aman Sukses: 7.500 x 350 = 2.625.000; 7.500 x 62,31 = 467.325
+    expect(
+      lokal.lines.map((l) => [l.key, l.label, l.ratePerTon, l.amount]),
+    ).toEqual([
+      ['barang', 'PNBP Jasa Barang Muatan (Domestik)', 350, 2_625_000],
+      ['jasaPbm', 'PNBP Jasa PBM Muatan', 62.31, 467_325],
     ]);
-    expect(domestik.total).toBe(5_418_000);
-    const ekspor = quotePnbp(
-      {
-        service: RKBM,
-        activityType: 'Ekspor',
-        tonnage: 1000,
-        pod: 'Muara Berau',
-      },
-      RATES,
-    );
-    expect(ekspor.lines[0].ratePerTon).toBe(700);
+    expect(lokal.total).toBe(3_092_325);
+    for (const activityType of ['Ekspor', 'Impor']) {
+      const ekspor = quotePnbp({ ...base, activityType }, RATES);
+      // 7.500 x 700 = 5.250.000
+      expect(ekspor.activity).toBe('Ekspor/Impor');
+      expect(ekspor.lines.map((l) => [l.key, l.ratePerTon, l.amount])).toEqual([
+        ['barang', 700, 5_250_000],
+        ['jasaPbm', 62.31, 467_325],
+      ]);
+      expect(ekspor.total).toBe(5_717_325);
+    }
   });
 
-  it('lokasi dicari POD -> POL -> Lokasi Kegiatan, yang pertama terdaftar dipakai', () => {
+  it('RKBM: tarif barang tidak dari Master, tanpa pengawasan', () => {
+    // Master Muara Jawa: barang 600/1.200, jasa PBM 47,13
     const q = quotePnbp(
       {
         service: RKBM,
@@ -165,7 +156,9 @@ describe('quotePnbp', () => {
       CUSTOMERS,
     );
     expect(q.portName).toBe('Muara Jawa');
-    expect(q.total).toBe(300_000);
+    expect(q.lines.map((l) => l.key)).toEqual(['barang', 'jasaPbm']);
+    // 1.000 x 350 + 1.000 x 47,13
+    expect(q.total).toBe(397_130);
   });
 
   it('lokasi belum ada di Master PNBP: Rp 0 dengan hasMasterRate false', () => {
@@ -219,8 +212,8 @@ describe('quotePnbp', () => {
       {
         service: RKBM,
         tonnage: 5000,
-        pol: 'Jetty CEP',
-        pod: 'Muara Berau',
+        pol: 'Muara Berau',
+        pod: 'Jetty CEP',
         endUser: 'PT CEP',
       },
       RATES,
@@ -238,6 +231,51 @@ describe('quotePnbp', () => {
       CUSTOMERS,
     );
     expect(adp.free).toBe(true);
+  });
+
+  it('RKBM hanya melihat POD: POL Jetty CEP -> POD PLTU Paiton tetap berbayar (kasus 5 Des 2026)', () => {
+    const input = {
+      service: RKBM,
+      customer: 'PT AMP',
+      endUser: 'PT CEP',
+      activityType: 'Lokal',
+      shipmentType: 'Batu Bara',
+      tonnage: 8000,
+      pol: 'Jetty CEP',
+      pod: 'PLTU Paiton',
+      polJettyType: 'Public',
+    };
+    expect(privateJettyOf(input, CUSTOMERS)).toBeUndefined();
+    const q = quotePnbp(
+      input,
+      [
+        ...RATES,
+        { portName: 'Jetty CEP', barangDomestikPerTon: 700, pbmPerTon: 62.31 },
+      ],
+      CUSTOMERS,
+    );
+    expect(q.free).toBe(false);
+    // POD tidak ada di Master PNBP -> tarif dari POL
+    expect(q.portName).toBe('Jetty CEP');
+    expect(q.total).toBe(8000 * 350 + Math.round(8000 * 62.31));
+    // PBM tetap memeriksa POL
+    expect(privateJettyOf({ ...input, service: PBM }, CUSTOMERS)).toBe(
+      'Jetty CEP',
+    );
+  });
+
+  it('RKBM: Tipe Jetty Private dipilih manual memakai nama POD', () => {
+    const q = quotePnbp(
+      {
+        service: RKBM,
+        tonnage: 1000,
+        pol: 'Muara Berau',
+        pod: 'Jetty BET',
+        polJettyType: 'Private',
+      },
+      RATES,
+    );
+    expect(q).toMatchObject({ free: true, freeJetty: 'Jetty BET', total: 0 });
   });
 
   it('jetty milik customer lain tetap berbayar', () => {
