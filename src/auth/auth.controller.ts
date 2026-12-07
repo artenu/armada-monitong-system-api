@@ -18,6 +18,7 @@ import type { AuthUser } from './auth-user.js';
 import { AuthService, type SessionResult } from './auth.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RefreshTokenService } from './refresh-token.service.js';
+import { FILES_COOKIE, FILES_COOKIE_PATH } from './session-auth.service.js';
 import {
   ACCOUNT_THROTTLER,
   LOGIN_LIMIT_PER_ACCOUNT,
@@ -119,18 +120,30 @@ export class AuthController {
   }
 
   private withCookie(res: Response, session: SessionResult) {
+    const secure = this.config.get<boolean>('COOKIE_SECURE') ?? true;
+    // Urutan penting: cookie refresh di header Set-Cookie pertama
     res.cookie(REFRESH_COOKIE, session.refreshToken, {
       httpOnly: true,
-      secure: this.config.get<boolean>('COOKIE_SECURE') ?? true,
+      secure,
       sameSite: 'strict',
       path: REFRESH_COOKIE_PATH,
       maxAge: this.refreshTokens.ttlMs,
     });
-    const { refreshToken: _hidden, ...body } = session;
+    // Lax (bukan Strict): link dokumen yang diklik dari aplikasi lain (mis. chat)
+    // tetap terbuka bagi user yang sudah login. Hanya untuk GET berkas, aman dari CSRF.
+    res.cookie(FILES_COOKIE, session.filesToken, {
+      httpOnly: true,
+      secure,
+      sameSite: 'lax',
+      path: FILES_COOKIE_PATH,
+      maxAge: this.refreshTokens.ttlMs,
+    });
+    const { refreshToken: _refresh, filesToken: _files, ...body } = session;
     return body;
   }
 
   private clearCookie(res: Response) {
     res.clearCookie(REFRESH_COOKIE, { path: REFRESH_COOKIE_PATH });
+    res.clearCookie(FILES_COOKIE, { path: FILES_COOKIE_PATH });
   }
 }

@@ -10,6 +10,7 @@ import { JwtAuthGuard } from './jwt-auth.guard.js';
 import { PasswordService } from './password.service.js';
 import { RefreshTokenService } from './refresh-token.service.js';
 import { RolesGuard } from './roles.guard.js';
+import { SessionAuthService } from './session-auth.service.js';
 
 @Module({
   imports: [
@@ -34,10 +35,11 @@ import { RolesGuard } from './roles.guard.js';
     AuthService,
     PasswordService,
     RefreshTokenService,
+    SessionAuthService,
     // Urutan penting: login dicek dulu, baru role
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
   ],
-  exports: [PasswordService, RefreshTokenService],
+  exports: [PasswordService, RefreshTokenService, SessionAuthService],
 })
 export class AuthModule {}

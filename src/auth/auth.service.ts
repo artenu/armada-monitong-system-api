@@ -14,6 +14,7 @@ import {
   type IssuedToken,
   RefreshTokenService,
 } from './refresh-token.service.js';
+import { SessionAuthService } from './session-auth.service.js';
 
 export interface SessionResult {
   user: AuthUser;
@@ -23,6 +24,8 @@ export interface SessionResult {
   expiresIn: string;
   /** Refresh token mentah: hanya untuk diset ke cookie httpOnly oleh controller */
   refreshToken: string;
+  /** Token akses berkas /uploads: hanya untuk diset ke cookie httpOnly oleh controller */
+  filesToken: string;
 }
 
 const AUTH_USER_SELECT = {
@@ -42,6 +45,7 @@ export class AuthService {
     private readonly passwords: PasswordService,
     private readonly refreshTokens: RefreshTokenService,
     private readonly audit: AuditService,
+    private readonly sessionAuth: SessionAuthService,
   ) {}
 
   async login(dto: LoginDto, userAgent?: string): Promise<SessionResult> {
@@ -123,6 +127,10 @@ export class AuthService {
       token,
       expiresIn: this.config.getOrThrow<string>('JWT_ACCESS_TTL'),
       refreshToken: issued.token,
+      filesToken: await this.sessionAuth.signFilesToken(
+        user.id,
+        issued.sessionId,
+      ),
     };
   }
 }

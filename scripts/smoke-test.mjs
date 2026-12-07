@@ -44,8 +44,19 @@ async function call(method, path, { token, body, cookie, form } = {}) {
   } catch {
     json = text;
   }
-  return { status: res.status, json, setCookie: res.headers.get('set-cookie') };
+  return {
+    status: res.status,
+    json,
+    setCookie: res.headers.get('set-cookie'),
+    setCookies: res.headers.getSetCookie(),
+  };
 }
+
+/** Cookie akses berkas /uploads (armada_files) dari respons login/refresh */
+const filesCookieOf = (r) =>
+  (r.setCookies ?? [])
+    .map((c) => c.split(';')[0])
+    .find((c) => c.startsWith('armada_files=')) ?? '';
 
 async function login(email, password) {
   let r = await call('POST', '/auth/login', { body: { email, password } });
@@ -56,7 +67,12 @@ async function login(email, password) {
     r = await call('POST', '/auth/login', { body: { email, password } });
   }
   const cookie = r.setCookie ? r.setCookie.split(';')[0] : '';
-  return { ...r, token: r.json?.data?.token, cookie };
+  return {
+    ...r,
+    token: r.json?.data?.token,
+    cookie,
+    filesCookie: filesCookieOf(r),
+  };
 }
 
 console.log('\n[Health & Auth]');
@@ -1545,11 +1561,45 @@ check(
   up.status === 201 && /^\/uploads\/[0-9a-f-]+\.pdf$/.test(up.json.data.url),
   JSON.stringify(up.json),
 );
-const fileRes = await fetch(ORIGIN + up.json.data.url);
+const fileUrl = ORIGIN + up.json.data.url;
 check(
-  'berkas bisa diunduh di /uploads',
+  'login -> cookie berkas httpOnly khusus path /uploads',
+  /^armada_files=.+; Max-Age=\d+; Path=\/uploads; .*HttpOnly.*SameSite=Lax/i.test(
+    ops.setCookies.find((c) => c.startsWith('armada_files=')) ?? '',
+  ),
+  JSON.stringify(ops.setCookies),
+);
+const fileNoLogin = await fetch(fileUrl);
+check(
+  'berkas /uploads tanpa login -> 401',
+  fileNoLogin.status === 401 &&
+    fileNoLogin.headers.get('cache-control') === 'no-store',
+);
+const fileWithAccess = await fetch(fileUrl, {
+  headers: { Authorization: `Bearer ${ops.token}` },
+});
+check(
+  'access token API tidak berlaku untuk /uploads -> 401',
+  fileWithAccess.status === 401,
+);
+const fileRes = await fetch(fileUrl, { headers: { Cookie: ops.filesCookie } });
+check(
+  'berkas bisa diunduh di /uploads dengan cookie sesi (user lain)',
   fileRes.status === 200 &&
-    fileRes.headers.get('content-type')?.includes('pdf'),
+    fileRes.headers.get('content-type')?.includes('pdf') &&
+    fileRes.headers.get('cache-control') === 'private, no-cache' &&
+    !fileRes.headers.get('x-frame-options') &&
+    /frame-ancestors 'self'/.test(
+      fileRes.headers.get('content-security-policy') ?? '',
+    ),
+  JSON.stringify(Object.fromEntries(fileRes.headers)),
+);
+const fileAsBearer = await call('GET', '/auth/me', {
+  token: ops.filesCookie.slice('armada_files='.length),
+});
+check(
+  'token cookie berkas tidak berlaku untuk API -> 401',
+  fileAsBearer.status === 401,
 );
 const exe = new FormData();
 exe.append(
@@ -1681,6 +1731,18 @@ const tokenAfterLogout = await call('GET', '/auth/me', { token: ops.token });
 check(
   'access token langsung tidak berlaku setelah logout -> 401',
   tokenAfterLogout.status === 401,
+);
+check(
+  'logout menghapus cookie berkas',
+  out.setCookies.some((c) => /^armada_files=;.*Path=\/uploads/.test(c)),
+  JSON.stringify(out.setCookies),
+);
+const fileAfterLogout = await fetch(fileUrl, {
+  headers: { Cookie: ops.filesCookie },
+});
+check(
+  'cookie berkas lama langsung tidak berlaku setelah logout -> 401',
+  fileAfterLogout.status === 401,
 );
 
 console.log(`\nHasil: ${pass} lolos, ${fail} gagal`);

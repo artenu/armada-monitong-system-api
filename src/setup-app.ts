@@ -8,7 +8,9 @@ import helmet from 'helmet';
 import { HttpExceptionFilter } from './common/http-exception.filter.js';
 import { ResponseInterceptor } from './common/response.interceptor.js';
 import { validationExceptionFactory } from './common/validation.js';
+import { SessionAuthService } from './auth/session-auth.service.js';
 import { uploadDir } from './files/files.module.js';
+import { uploadsAccess } from './files/uploads-access.js';
 
 /**
  * Konfigurasi HTTP global. Dipisah dari main.ts agar tes e2e memakai
@@ -55,7 +57,9 @@ export const configureApp = (app: NestExpressApplication) => {
   app.useGlobalFilters(new HttpExceptionFilter());
   app.useGlobalInterceptors(new ResponseInterceptor(app.get(Reflector)));
 
-  // Berkas unggahan disajikan statis (nama acak UUID) sesuai kontrak: /uploads/*
+  // Berkas unggahan: /uploads/* hanya untuk user yang login (cookie sesi, lihat
+  // uploads-access.ts), lalu disajikan statis. URL di order tetap /uploads/<uuid>.
+  app.use('/uploads', uploadsAccess(app.get(SessionAuthService), origins));
   app.useStaticAssets(uploadDir(config), {
     prefix: '/uploads/',
     index: false,

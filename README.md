@@ -154,8 +154,10 @@ Kode status: 401 belum login · 403 tidak berhak · 404 tidak ada · 409 bentrok
 ## Upload berkas
 
 `POST /files` (multipart, field `file`, maks `MAX_UPLOAD_MB`) → `{ url: "/uploads/<uuid>.pdf", name }`.
-Jenis yang diizinkan: pdf, jpg, jpeg, png, webp, doc, docx, xls, xlsx. Berkas disajikan statis di `/uploads/*`
-dengan nama acak (UUID). Folder `uploads/` **wajib ikut backup**.
+Jenis yang diizinkan: pdf, jpg, jpeg, png, webp, doc, docx, xls, xlsx. Berkas disajikan di `/uploads/*`
+dengan nama acak (UUID), **hanya untuk user yang login**: login/refresh memasang cookie httpOnly `armada_files`
+(path `/uploads`) yang dicek sesi & status usernya di setiap permintaan (`src/files/uploads-access.ts`).
+Folder `uploads/` **wajib ikut backup**.
 
 ## Penyimpangan dari standar yang disengaja
 
@@ -163,7 +165,6 @@ dengan nama acak (UUID). Folder `uploads/` **wajib ikut backup**.
 | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Kolom `data` JSONB untuk order & master                 | Form frontend masih sering berubah mengikuti MOM; menghindari migrasi mingguan                                                      |
 | Nominal uang di dalam JSON masih `number` dari frontend | Mengikuti tipe frontend; kandidat dipindah ke kolom `Decimal` saat laporan keuangan dibuat                                          |
-| `/uploads` statis tanpa cek login                       | Sesuai kontrak (dibuka langsung oleh `<iframe>`/link); nama file UUID tidak bisa ditebak. Ganti ke endpoint berizin bila dibutuhkan |
 | Test runner Vitest & linter oxlint                      | Bawaan NestJS 12 (standar v2.3 masih menyebut Jest/ESLint)                                                                          |
 | `DATABASE_URL` memakai `127.0.0.1`                      | Prisma di Windows gagal lewat `localhost` (IPv6) ke port Docker                                                                     |
 
