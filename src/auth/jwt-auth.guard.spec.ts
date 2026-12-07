@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import type { PrismaService } from '../prisma/prisma.service.js';
 import { JwtAuthGuard, SESSION_ENDED_MESSAGE } from './jwt-auth.guard.js';
 import type { RefreshTokenService } from './refresh-token.service.js';
+import { SessionAuthService } from './session-auth.service.js';
 
 const jwt = new JwtService({ secret: 'test-secret-yang-cukup-panjang-32b!!' });
 const USER = {
@@ -18,12 +19,12 @@ const USER = {
 describe('JwtAuthGuard', () => {
   const findUnique = vi.fn();
   const isActive = vi.fn();
-  const guard = new JwtAuthGuard(
-    new Reflector(),
+  const sessionAuth = new SessionAuthService(
     jwt,
     { user: { findUnique } } as unknown as PrismaService,
-    { isActive } as unknown as RefreshTokenService,
+    { isActive, ttlMs: 7 * 24 * 3600 * 1000 } as unknown as RefreshTokenService,
   );
+  const guard = new JwtAuthGuard(new Reflector(), sessionAuth);
 
   const run = (authorization?: string) => {
     const req: Record<string, unknown> = { headers: { authorization } };
@@ -76,5 +77,12 @@ describe('JwtAuthGuard', () => {
     const { status: _status, ...authUser } = USER;
     expect(req.user).toEqual(authUser);
     expect(req.sessionId).toBe('s1');
+  });
+
+  it('menolak token cookie berkas dipakai sebagai access token API', async () => {
+    const filesToken = await sessionAuth.signFilesToken('u1', 's1');
+    await expect(run(`Bearer ${filesToken}`).result).rejects.toThrow(
+      UnauthorizedException,
+    );
   });
 });
