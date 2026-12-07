@@ -318,6 +318,29 @@ describe('quotePnbp', () => {
 });
 
 describe('privateJettyOf', () => {
+  it('kata "Private" saja tidak cukup: jetty harus milik End User (kasus 7 Des 2026)', () => {
+    const paiton = 'PLTU Paiton Energy Private Jetty, Probolinggo, East Java';
+    const input = {
+      service: RKBM,
+      customer: 'PT AMP',
+      endUser: 'PT CEP',
+      tonnage: 7500,
+      pod: paiton,
+    };
+    expect(privateJettyOf(input, CUSTOMERS)).toBeUndefined();
+    expect(
+      quotePnbp(
+        input,
+        [...RATES, { portName: paiton, pbmPerTon: 62.31 }],
+        CUSTOMERS,
+      ),
+    ).toMatchObject({ free: false, total: 7500 * 350 + 467_325 });
+    // Jetty milik End User tetap gratis
+    expect(
+      privateJettyOf({ ...input, pod: 'Jetty CEP Private' }, CUSTOMERS),
+    ).toBe('Jetty CEP Private');
+  });
+
   it('"Public"/"Umum" dan lokasi non-jetty tidak dianggap private', () => {
     expect(
       privateJettyOf(
@@ -338,13 +361,29 @@ describe('privateJettyOf', () => {
     ).toBeUndefined();
   });
 
-  it('nama lengkap End User ikut dikenali (Kedap Sayaaq -> KS)', () => {
-    expect(
-      privateJettyOf(
-        { service: PBM, tonnage: 0, pol: 'Jetty KS', endUser: 'PT KS' },
-        CUSTOMERS,
-      ),
-    ).toBe('Jetty KS');
+  it('hanya CEP <-> Jetty CEP dan ADP <-> Jetty ADP (keputusan 7 Des 2026)', () => {
+    const at = (pol: string, endUser: string) =>
+      privateJettyOf({ service: PBM, tonnage: 0, pol, endUser }, CUSTOMERS);
+    expect(at('Jetty CEP', 'PT CEP')).toBe('Jetty CEP');
+    expect(at('Jetty ADP (Kutai Lama)', 'PT ADP')).toBe(
+      'Jetty ADP (Kutai Lama)',
+    );
+    // nama lengkap / format "kode - nama lengkap" ikut dikenali
+    expect(at('Jetty ADP (Kutai Lama)', 'PT Alfara Delta Persada')).toBe(
+      'Jetty ADP (Kutai Lama)',
+    );
+    expect(at('Jetty CEP', 'PT CEP - PT Cristian Eka Pratama')).toBe(
+      'Jetty CEP',
+    );
+    // jetty milik pasangan lain
+    expect(at('Jetty ADP (Kutai Lama)', 'PT CEP')).toBeUndefined();
+    expect(at('Jetty CEP', 'PT ADP')).toBeUndefined();
+    // customer lain tidak otomatis private walau namanya ada di jetty
+    expect(at('Jetty Kedap Sayaq', 'PT KS')).toBeUndefined();
+    expect(at('Jetty KS', 'PT KS')).toBeUndefined();
+    expect(at('Jetty BET', 'PT BET')).toBeUndefined();
+    // tanpa End User
+    expect(at('Jetty CEP', '')).toBeUndefined();
   });
 });
 

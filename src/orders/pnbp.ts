@@ -125,13 +125,28 @@ export const findPnbpRate = (
     .sort((a, b) => norm(b.portName).length - norm(a.portName).length)[0];
 };
 
-/** Token nama End User: nama/kode/nama lengkap, inisial, dan kata >= 3 huruf */
-const endUserTokens = (
+/**
+ * Pemilik Jetty Private yang dikenali otomatis (keputusan user 7 Des 2026: fokus dua ini dulu).
+ * Sama dengan PRIVATE_JETTY_OWNERS di form order frontend.
+ */
+export const PRIVATE_JETTY_OWNERS: ReadonlyArray<{
+  code: string;
+  customerKeywords: readonly string[];
+}> = [
+  {
+    code: 'CEP',
+    customerKeywords: ['CEP', 'CRISTIAN EKA PRATAMA', 'CAHAYA ENERGI'],
+  },
+  { code: 'ADP', customerKeywords: ['ADP', 'ALFARA DELTA PERSADA', 'ALFARA'] },
+];
+
+/** End User -> pemilik jetty terdaftar (lewat kode customer, atau kata kunci di nama/nama lengkap) */
+const privateJettyOwnerOf = (
   endUser: string | undefined,
   customers: readonly PnbpCustomer[],
 ) => {
   const raw = (endUser ?? '').trim();
-  if (!raw) return [];
+  if (!raw) return undefined;
   const key = raw.toLowerCase();
   const match = customers.find(
     (c) =>
@@ -139,21 +154,27 @@ const endUserTokens = (
       c.kode.trim().toLowerCase() === key ||
       c.namaLengkap?.trim().toLowerCase() === key,
   );
-  const tokens = new Set<string>();
-  for (const src of [raw, match?.kode, match?.nama, match?.namaLengkap]) {
-    const w = words(src);
-    if (w.length === 0) continue;
-    if (w.join(' ').length >= 2) tokens.add(w.join(' '));
-    if (w.length >= 2) tokens.add(w.map((x) => x[0]).join(''));
-    for (const x of w) if (x.length >= 3) tokens.add(x);
-  }
-  return [...tokens];
+  const kode = match?.kode.trim().toUpperCase();
+  const sources = [raw, match?.kode, match?.nama, match?.namaLengkap]
+    .map((src) => words(src).join(' '))
+    .filter(Boolean);
+  return PRIVATE_JETTY_OWNERS.find(
+    (owner) =>
+      kode === owner.code ||
+      sources.some((src) =>
+        owner.customerKeywords.some((kw) =>
+          new RegExp(`(^| )${escapeRe(kw)}( |$)`).test(src),
+        ),
+      ),
+  );
 };
 
 /**
- * Jetty milik End User = PNBP gratis. Sama dengan deteksi otomatis di form order frontend:
- * nama lokasi mengandung "Jetty" (bukan "Public"/"Umum") dan memuat kode/nama/inisial End User,
- * atau secara eksplisit "Private".
+ * Jetty milik End User = PNBP gratis. Hanya dua pasangan (7 Des 2026), sama dengan form order frontend:
+ * End User CEP <-> Jetty CEP, End User ADP <-> Jetty ADP. Lokasi harus mengandung "Jetty"
+ * (bukan "Public"/"Umum") dan kode pemilik sebagai kata utuh ("Jetty ADP (Kutai Lama)" cocok).
+ * Jetty lain (BET, Kedap Sayaq, "PLTU Paiton Energy Private Jetty", ...) tidak otomatis private;
+ * Sales tetap bisa memilih Private manual.
  * RKBM hanya melihat POD (keputusan 5 Des 2026): POL Jetty CEP dengan POD PLTU Paiton tetap berbayar.
  * Layanan lain (PBM): POL, POD, lalu Lokasi Kegiatan.
  */
@@ -161,24 +182,14 @@ export const privateJettyOf = (
   input: PnbpInput,
   customers: readonly PnbpCustomer[],
 ): string | undefined => {
-  const tokens = endUserTokens(input.endUser, customers);
+  const owner = privateJettyOwnerOf(input.endUser, customers);
+  if (!owner) return undefined;
   for (const port of jettyCandidates(input)) {
     const name = (port ?? '').trim();
     const upper = name.toUpperCase();
     if (!name || upper.includes('PUBLIC') || upper.includes('UMUM')) continue;
     if (!upper.includes('JETTY')) continue;
-    if (upper.includes('PRIVATE')) return name;
-    const joined = words(name)
-      .filter((w) => w !== 'JETTY')
-      .join(' ');
-    if (!joined) continue;
-    if (
-      tokens.some(
-        (t) => joined === t || new RegExp(`\\b${escapeRe(t)}\\b`).test(joined),
-      )
-    ) {
-      return name;
-    }
+    if (words(name).includes(owner.code)) return name;
   }
   return undefined;
 };
