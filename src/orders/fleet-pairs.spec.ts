@@ -125,6 +125,59 @@ describe('fleet-pairs', () => {
       ).toThrow(UnprocessableEntityException);
     });
 
+    it('non-RKBM: menolak Final DSR yang dikosongkan', () => {
+      const rows = rowsOf(larus(), [1, 2, 3]);
+      rows[1] = { ...rows[1], finalDsr: undefined };
+      expect(() => applyFleetFinalDsr(larus(), rows, 'JOB')).toThrow(
+        UnprocessableEntityException,
+      );
+    });
+
+    describe('RKBM (optional): Final DSR boleh kosong', () => {
+      it('pasangan kosong tidak punya finalDsr; total = jumlah yang terisi', () => {
+        const rows = rowsOf(larus(), [7300.83, 0, 0]);
+        rows[1] = { ...rows[1], finalDsr: null };
+        rows[2] = { ...rows[2], finalDsr: undefined };
+        const result = applyFleetFinalDsr(larus(), rows, 'JOB', {
+          optional: true,
+        });
+        expect(result.finalDsr).toBe(7300.83);
+        expect(result.fleetPairs.map((p) => p.finalDsr)).toEqual([
+          7300.83,
+          undefined,
+          undefined,
+        ]);
+        expect('finalDsr' in result.fleetPairs[1]).toBe(false);
+      });
+
+      it('semua kosong: total undefined, angka lama pasangan dibuang, dokumen DSR tetap diproses', () => {
+        const stored = larus().map((p) => ({ ...p, finalDsr: 10 }));
+        const rows: FleetFinalDsrInput[] = stored.map((p, i) => ({
+          barge: p.barge,
+          tugBoat: p.tugBoat,
+          ...(i === 0 ? { finalDsrDocUrl: '/uploads/dsr.pdf' } : {}),
+        }));
+        const result = applyFleetFinalDsr(stored, rows, 'JOB', {
+          optional: true,
+        });
+        expect(result.finalDsr).toBeUndefined();
+        expect(result.fleetPairs.every((p) => p.finalDsr === undefined)).toBe(
+          true,
+        );
+        expect(result.fleetPairs[0].finalDsrDocUrl).toBe('/uploads/dsr.pdf');
+      });
+
+      it('total 0 MT diterima', () => {
+        const result = applyFleetFinalDsr(
+          larus(),
+          rowsOf(larus(), [0, 0, 0]),
+          'JOB',
+          { optional: true },
+        );
+        expect(result.finalDsr).toBe(0);
+      });
+    });
+
     it('order lama tanpa fleetPairs tersimpan: baris kiriman menjadi daftar pasangan', () => {
       const result = applyFleetFinalDsr(
         [],

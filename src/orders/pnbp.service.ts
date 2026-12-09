@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import type { PnbpQuoteDto } from './dto/order.dto.js';
 import { OrdersRepository } from './orders.repository.js';
 import {
+  type AlatBeratTier,
   type PnbpCustomer,
   type PnbpInput,
   type PnbpQuote,
@@ -16,6 +17,20 @@ const positive = (v: unknown) =>
   typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined;
 const finiteOrUndefined = (v: unknown) =>
   typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+
+/** Tabel tier alat berat dari data Master PNBP (JSON); baris yang tidak lengkap dibuang */
+const alatBeratTiersOf = (v: unknown): AlatBeratTier[] | undefined => {
+  if (!Array.isArray(v)) return undefined;
+  const tiers = v.flatMap((row): AlatBeratTier[] => {
+    if (!row || typeof row !== 'object') return [];
+    const r = row as Record<string, unknown>;
+    const minTon = finiteOrUndefined(r.minTon);
+    const hargaSewa = positive(r.hargaSewa);
+    if (minTon === undefined || hargaSewa === undefined) return [];
+    return [{ minTon, maxTon: finiteOrUndefined(r.maxTon), hargaSewa }];
+  });
+  return tiers.length > 0 ? tiers : undefined;
+};
 
 export interface OrderPnbpQuote extends PnbpQuote {
   /** Invoice aktif yang sudah memuat PNBP order ini (PNBP hanya ditagih sekali per order) */
@@ -110,11 +125,9 @@ export class PnbpService {
         portName: r.portName,
         barangEksporPerTon: finiteOrUndefined(d.barangEksporPerTon),
         barangDomestikPerTon: finiteOrUndefined(d.barangDomestikPerTon),
-        pengawasanPerTon: finiteOrUndefined(d.pengawasanPerTon),
         pbmPerTon: finiteOrUndefined(d.pbmPerTon),
-        pengawasanBatuSplitPerTon: finiteOrUndefined(
-          d.pengawasanBatuSplitPerTon,
-        ),
+        alatBeratTiers: alatBeratTiersOf(d.alatBeratTiers),
+        alatBeratPercent: finiteOrUndefined(d.alatBeratPercent),
       };
     });
   }

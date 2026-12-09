@@ -12,7 +12,6 @@ import {
   MaxLength,
   Min,
   MinLength,
-  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -86,13 +85,16 @@ export class FleetDsrDocDto extends FleetRowDto {
 }
 
 export class FleetFinalDsrDto extends FleetDsrDocDto {
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: 7300.83,
-    description: 'Realisasi muatan pasangan ini (MT)',
+    nullable: true,
+    description:
+      'Realisasi muatan pasangan ini (MT). Wajib, kecuali layanan RKBM (boleh kosong/null).',
   })
+  @IsOptional()
   @IsNumber({}, { message: 'Final DSR tiap armada harus berupa angka' })
   @Min(0, { message: 'Final DSR tiap armada tidak boleh negatif' })
-  finalDsr!: number;
+  finalDsr?: number | null;
 }
 
 /**
@@ -229,9 +231,9 @@ export class CompleteOperationDto {
   @ApiPropertyOptional({
     example: 7500,
     description:
-      'Total realisasi (MT). Wajib bila `fleetPairs` tidak dikirim; bila dikirim, total dihitung server.',
+      'Total realisasi (MT). Wajib bila `fleetPairs` tidak dikirim (kecuali RKBM); bila dikirim, total dihitung server.',
   })
-  @ValidateIf((dto: CompleteOperationDto) => dto.fleetPairs === undefined)
+  @IsOptional()
   @IsNumber({}, { message: 'Final DSR harus berupa angka' })
   @Min(0, { message: 'Final DSR tidak boleh negatif' })
   finalDsr?: number;
@@ -250,6 +252,24 @@ export class CompleteOperationDto {
   @IsOptional()
   @IsBoolean()
   isBongkar?: boolean;
+
+  @ApiPropertyOptional({
+    example: '/uploads/3f2b9c1e-6d1a-4c55-9e0b-2a7d8f1c0b11.pdf',
+    description:
+      'Dokumen PNBP (RKBM), dari POST /files. Tidak dikirim = dokumen tersimpan dipertahankan.',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\/uploads\/[\w.-]+$/, {
+    message: 'Dokumen PNBP harus berupa berkas hasil unggah (/uploads/...)',
+  })
+  pnbpDocUrl?: string;
+
+  @ApiPropertyOptional({ example: 'Bukti PNBP RKBM.pdf' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  pnbpDocName?: string;
 }
 
 export class MarkReceivedDto {

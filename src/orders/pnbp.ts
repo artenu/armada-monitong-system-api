@@ -3,7 +3,11 @@
  * (keputusan PO 3 Des 2026). Tarif kontrak tidak lagi mengatur PNBP.
  *
  * - Hanya layanan PBM dan RKBM.
- * - PBM  : barang (Ekspor/Impor vs Domestik) + pengawasan + jasa PBM, per MT.
+ * - PBM  : barang (Ekspor/Impor vs Domestik) + jasa PBM, per MT
+ *          + Jasa Alat Berat = harga sewa alat berat tier sesuai tonase x 20%, hanya di pelabuhan
+ *            yang punya tabel tier di Master (8 Des 2026: Muara Jawa, surat 002/GSB-MAM/VI/2025).
+ *            Tanpa tabel = tanpa baris alat berat. PNBP Pengawasan Bongkar Muat per MT tidak dipakai
+ *            lagi (keputusan user 8 Des 2026).
  * - RKBM : 2 reimbursement (rumus user 5 Des 2026), tanpa pengawasan:
  *          Jasa Barang Muatan = tonase x Rp 350 (Lokal) / Rp 700 (Ekspor/Impor), tetap, tidak dari Master;
  *          Jasa PBM Muatan    = tonase x tarif jasa PBM Master (Muara Berau 62,31 = 6.231 x 1%),
@@ -21,11 +25,22 @@ export interface PnbpRate {
   portName: string;
   barangEksporPerTon?: number;
   barangDomestikPerTon?: number;
-  pengawasanPerTon?: number;
   pbmPerTon?: number;
-  /** Opsional: pengawasan khusus muatan batu split di pelabuhan ini */
-  pengawasanBatuSplitPerTon?: number;
+  /** PBM saja: harga sewa alat berat per rentang tonase, dasar PNBP Jasa Alat Berat */
+  alatBeratTiers?: AlatBeratTier[];
+  /** Persentase dari harga sewa; default 20 */
+  alatBeratPercent?: number;
 }
+
+/** Satu baris tabel harga sewa alat berat (mis. 10.000-29.999 MT = Rp 154.500.000) */
+export interface AlatBeratTier {
+  minTon: number;
+  maxTon?: number;
+  hargaSewa: number;
+}
+
+/** PNBP Jasa Alat Berat = harga sewa tier x 20% (keputusan user 8 Des 2026) */
+export const DEFAULT_ALAT_BERAT_PERCENT = 20;
 
 /** Customer master, untuk mengenali jetty milik End User */
 export interface PnbpCustomer {
@@ -47,7 +62,7 @@ export interface PnbpInput {
   shipmentType?: string;
 }
 
-export type PnbpLineKey = 'barang' | 'pengawasan' | 'jasaPbm';
+export type PnbpLineKey = 'barang' | 'jasaPbm' | 'alatBerat';
 
 export interface PnbpLine {
   key: PnbpLineKey;
@@ -55,6 +70,8 @@ export interface PnbpLine {
   ratePerTon: number;
   tonnage: number;
   amount: number;
+  /** Keterangan tarif untuk baris non per-MT (alat berat), menggantikan "@ Rp x/MT" di tampilan */
+  rateLabel?: string;
 }
 
 export interface PnbpQuote {
@@ -73,9 +90,6 @@ export interface PnbpQuote {
   lines: PnbpLine[];
   total: number;
 }
-
-/** Tarif pengawasan batu split bila Master PNBP tidak mengisinya (Muara Berau, MOM 24 Nov 2026) */
-export const DEFAULT_PENGAWASAN_BATU_SPLIT = 353.75;
 
 /** RKBM: tarif Jasa Barang Muatan per MT, tetap (rumus user 5 Des 2026) */
 export const RKBM_BARANG_PER_TON = {
@@ -205,6 +219,31 @@ const isBup = (customer?: string) => /\bPTB\b/i.test(customer ?? '');
 const amountOf = (tonnage: number, rate: number) =>
   new D(tonnage).mul(rate).toDecimalPlaces(0, D.ROUND_HALF_UP).toNumber();
 
+/**
+ * Tier alat berat untuk tonase order: tier terakhir yang minTon-nya <= tonase.
+ * Di luar tabel memakai tier terdekat (keputusan user 8 Des 2026): di bawah tier pertama ikut
+ * tier pertama, di atas tier terakhir ikut tier terakhir. Tonase 0 = belum ada, tidak dihitung.
+ */
+export const alatBeratTierFor = (
+  tonnage: number,
+  tiers: readonly AlatBeratTier[] | undefined,
+): AlatBeratTier | undefined => {
+  if (!(tonnage > 0)) return undefined;
+  const valid = (tiers ?? [])
+    .filter(
+      (t) =>
+        Number.isFinite(t.minTon) &&
+        t.minTon >= 0 &&
+        Number.isFinite(t.hargaSewa) &&
+        t.hargaSewa > 0,
+    )
+    .sort((a, b) => a.minTon - b.minTon);
+  if (valid.length === 0) return undefined;
+  return valid.filter((t) => t.minTon <= tonnage).at(-1) ?? valid[0];
+};
+
+const idNum = (v: number) => v.toLocaleString('id-ID');
+
 export const quotePnbp = (
   input: PnbpInput,
   rates: readonly PnbpRate[],
@@ -277,35 +316,40 @@ export const quotePnbp = (
       },
     );
   } else {
-    const batuSplit = /batu\s*split/i.test(input.shipmentType ?? '');
-    const pengawasan = batuSplit
-      ? (found.pengawasanBatuSplitPerTon ?? DEFAULT_PENGAWASAN_BATU_SPLIT)
-      : (found.pengawasanPerTon ?? 0);
-    lines.push(
-      {
-        key: 'barang',
-        label: `PNBP Barang (${base.activity})`,
-        ratePerTon: barangFull,
+    lines.push({
+      key: 'barang',
+      label: `PNBP Barang (${base.activity})`,
+      ratePerTon: barangFull,
+      tonnage,
+      amount: amountOf(tonnage, barangFull),
+    });
+    lines.push({
+      key: 'jasaPbm',
+      label: 'PNBP Jasa PBM',
+      ratePerTon: pbmRate,
+      tonnage,
+      amount: amountOf(tonnage, pbmRate),
+    });
+    const tier = alatBeratTierFor(tonnage, found.alatBeratTiers);
+    if (tier) {
+      const percent = found.alatBeratPercent ?? DEFAULT_ALAT_BERAT_PERCENT;
+      const range =
+        tier.maxTon !== undefined
+          ? `${idNum(tier.minTon)}–${idNum(tier.maxTon)} MT`
+          : `>= ${idNum(tier.minTon)} MT`;
+      lines.push({
+        key: 'alatBerat',
+        label: 'PNBP Jasa Alat Berat',
+        ratePerTon: 0,
         tonnage,
-        amount: amountOf(tonnage, barangFull),
-      },
-      {
-        key: 'pengawasan',
-        label: batuSplit
-          ? 'PNBP Pengawasan Bongkar Muat (Batu Split)'
-          : 'PNBP Pengawasan Bongkar Muat',
-        ratePerTon: pengawasan,
-        tonnage,
-        amount: amountOf(tonnage, pengawasan),
-      },
-      {
-        key: 'jasaPbm',
-        label: 'PNBP Jasa PBM',
-        ratePerTon: pbmRate,
-        tonnage,
-        amount: amountOf(tonnage, pbmRate),
-      },
-    );
+        amount: new D(tier.hargaSewa)
+          .mul(percent)
+          .div(100)
+          .toDecimalPlaces(0, D.ROUND_HALF_UP)
+          .toNumber(),
+        rateLabel: `${idNum(percent)}% × Rp ${idNum(tier.hargaSewa)}, muatan ${range}`,
+      });
+    }
   }
   return {
     ...base,
@@ -322,8 +366,10 @@ export const pnbpFields = (quote: PnbpQuote | undefined) => {
     quote?.lines.find((l) => l.key === key)?.amount ?? 0;
   return {
     pnbpBarangAmount: of('barang'),
-    pnbpPengawasanAmount: of('pengawasan'),
+    // Pengawasan per MT tidak dipungut lagi (8 Des 2026); field tetap ada untuk invoice lama
+    pnbpPengawasanAmount: 0,
     pnbpJasaPbmAmount: of('jasaPbm'),
+    pnbpAlatBeratAmount: of('alatBerat'),
     totalPnbpReimbursement: quote?.total ?? 0,
   };
 };

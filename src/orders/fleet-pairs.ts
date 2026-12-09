@@ -41,7 +41,8 @@ export interface FleetDsrDocInput extends FleetRowRef {
 }
 
 export interface FleetFinalDsrInput extends FleetDsrDocInput {
-  finalDsr: number;
+  /** Kosong (undefined/null) hanya boleh bila `optional` (RKBM) */
+  finalDsr?: number | null;
 }
 
 export interface FleetPositionInput extends FleetRowRef {
@@ -158,29 +159,53 @@ const withDsrDoc = (pair: FleetPair, row: FleetDsrDocInput): FleetPair => {
   };
 };
 
+const isFilled = (v: number | null | undefined): v is number =>
+  typeof v === 'number' && Number.isFinite(v);
+
 /**
  * Selesai Muat/Bongkar dengan Final DSR per pasangan. Total order dihitung server dari baris.
  * Order lama tanpa `fleetPairs` tersimpan: baris kiriman menjadi daftar pasangannya.
+ *
+ * `optional` (RKBM): Final DSR boleh dikosongkan per pasangan. Pasangan kosong tidak punya
+ * `finalDsr`; bila semua kosong, total order `undefined` (PNBP & tagihan memakai estimasi tonase).
  */
 export const applyFleetFinalDsr = (
   stored: FleetPair[],
   rows: FleetFinalDsrInput[],
   orderNo: string,
-): { fleetPairs: FleetPair[]; finalDsr: number } => {
+  { optional = false }: { optional?: boolean } = {},
+): { fleetPairs: FleetPair[]; finalDsr: number | undefined } => {
   if (stored.length > 0) {
     assertSameFleet(stored, rows, orderNo);
+  }
+  if (!optional && rows.some((r) => !isFilled(r.finalDsr))) {
+    throw validationException([
+      {
+        field: 'fleetPairs',
+        message: 'Final DSR tiap armada wajib diisi.',
+      },
+    ]);
   }
   const base: FleetPair[] =
     stored.length > 0
       ? stored
       : rows.map((r) => ({ barge: r.barge.trim(), tugBoat: r.tugBoat.trim() }));
-  const fleetPairs = base.map((pair, i) =>
-    withDsrDoc({ ...pair, finalDsr: roundMt(rows[i].finalDsr) }, rows[i]),
-  );
+  const fleetPairs = base.map((pair, i) => {
+    const value = rows[i].finalDsr;
+    const { finalDsr: _old, ...rest } = pair;
+    return withDsrDoc(
+      isFilled(value) ? { ...rest, finalDsr: roundMt(value) } : rest,
+      rows[i],
+    );
+  });
+  const filled = fleetPairs.filter((p) => isFilled(p.finalDsr));
+  if (optional && filled.length === 0) {
+    return { fleetPairs, finalDsr: undefined };
+  }
   const finalDsr = roundMt(
-    fleetPairs.reduce((sum, p) => sum + (p.finalDsr ?? 0), 0),
+    filled.reduce((sum, p) => sum + (p.finalDsr ?? 0), 0),
   );
-  if (finalDsr <= 0) {
+  if (!optional && finalDsr <= 0) {
     throw validationException([
       {
         field: 'fleetPairs',

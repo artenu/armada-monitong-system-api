@@ -3,6 +3,7 @@ import { AuditService } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/auth-user.js';
 import { omitKeys, validateFlexible } from '../common/validation.js';
 import { OrderCoreDto } from './dto/order.dto.js';
+import { buildOrderTimeline } from './order-timeline.js';
 import { DRAFT_STATUS, PROTECTED_ORDER_KEYS } from './order-workflow.js';
 import { OrdersRepository } from './orders.repository.js';
 
@@ -20,6 +21,13 @@ export class OrdersService {
 
   async findOne(orderNo: string) {
     return this.orders.toResponse(await this.orders.getOrThrow(orderNo));
+  }
+
+  /** Riwayat kejadian order untuk modal Detail Order (Dashboard) */
+  async timeline(orderNo: string) {
+    const order = await this.orders.getOrThrow(orderNo);
+    const { rows, actors } = await this.orders.auditTrail(order);
+    return buildOrderTimeline(order, rows, actors);
   }
 
   async create(body: unknown, user: AuthUser) {

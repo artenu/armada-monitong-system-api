@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { hasFullAccess } from '../auth/auth.decorators.js';
 import { randomUUID } from 'node:crypto';
+import { changedFields } from '../audit/audit-diff.js';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/auth-user.js';
 import { validateFlexible } from '../common/validation.js';
@@ -182,6 +183,7 @@ export class MasterService {
       existing ? 'master.update' : 'master.create',
       `master:${res}`,
       itemId,
+      { changes: changedFields(existing?.data, fields.data) },
     );
     return this.toItem(saved);
   }
@@ -317,6 +319,7 @@ export class MasterService {
       existing ? 'contract_rate.update' : 'contract_rate.create',
       'contract_rate',
       rateId,
+      { changes: changedFields(existing?.data, fields.data) },
     );
     return this.toContractRate(saved);
   }
@@ -427,6 +430,7 @@ export class MasterService {
       existing ? 'pnbp_rate.update' : 'pnbp_rate.create',
       'pnbp_rate',
       rateId,
+      { changes: changedFields(existing?.data, fields.data) },
     );
     return this.toPnbpRate(saved);
   }

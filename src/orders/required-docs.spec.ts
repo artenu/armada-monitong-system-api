@@ -62,10 +62,19 @@ describe('missingRequiredDocs', () => {
     ).toEqual(['SK RKBM Bongkar']);
   });
 
-  it('Kepabeanan butuh PEB, plus COO bila order termasuk COO', () => {
-    expect(missingRequiredDocs(CUSTOMS, { pebDocUrl: url })).toEqual([]);
+  it('Kepabeanan butuh PEB + NPE, plus COO bila order termasuk COO', () => {
+    expect(missingRequiredDocs(CUSTOMS, { pebDocUrl: url })).toEqual([
+      'NPE (Nota Pelayanan Ekspor)',
+    ]);
     expect(
-      missingRequiredDocs(CUSTOMS, { pebDocUrl: url, includeCoo: true }),
+      missingRequiredDocs(CUSTOMS, { pebDocUrl: url, npeDocUrl: url }),
+    ).toEqual([]);
+    expect(
+      missingRequiredDocs(CUSTOMS, {
+        pebDocUrl: url,
+        npeDocUrl: url,
+        includeCoo: true,
+      }),
     ).toEqual(['COO (Certificate of Origin)']);
   });
 

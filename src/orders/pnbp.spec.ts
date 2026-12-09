@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   findPnbpRate,
   pnbpFields,
+  alatBeratTierFor,
   privateJettyOf,
   quotePnbp,
+  type AlatBeratTier,
   type PnbpCustomer,
   type PnbpRate,
 } from './pnbp.js';
@@ -17,21 +19,18 @@ const RATES: PnbpRate[] = [
     portName: 'Muara Berau',
     barangEksporPerTon: 1400,
     barangDomestikPerTon: 700,
-    pengawasanPerTon: 58.94,
     pbmPerTon: 62.31,
   },
   {
     portName: 'Muara Jawa',
     barangEksporPerTon: 1200,
     barangDomestikPerTon: 600,
-    pengawasanPerTon: 47.13,
     pbmPerTon: 47.13,
   },
   {
     portName: 'Jetty ADP',
     barangEksporPerTon: 700,
     barangDomestikPerTon: 350,
-    pengawasanPerTon: 58.94,
     pbmPerTon: 62.31,
   },
 ];
@@ -66,7 +65,7 @@ describe('findPnbpRate', () => {
 });
 
 describe('quotePnbp', () => {
-  it('PBM Domestik Muara Berau: barang + pengawasan + jasa PBM', () => {
+  it('PBM Domestik Muara Berau (tanpa tabel alat berat): barang + jasa PBM', () => {
     const q = quotePnbp(
       {
         service: PBM,
@@ -84,10 +83,9 @@ describe('quotePnbp', () => {
     expect(q.portName).toBe('Muara Berau');
     expect(q.lines.map((l) => [l.key, l.ratePerTon, l.amount])).toEqual([
       ['barang', 700, 6_300_000],
-      ['pengawasan', 58.94, 530_460],
       ['jasaPbm', 62.31, 560_790],
     ]);
-    expect(q.total).toBe(7_391_250);
+    expect(q.total).toBe(6_860_790);
   });
 
   it('PBM Ekspor memakai tarif barang ekspor; desimal dibulatkan ke rupiah', () => {
@@ -103,20 +101,7 @@ describe('quotePnbp', () => {
     expect(q.activity).toBe('Ekspor/Impor');
     expect(q.lines[0]).toMatchObject({ ratePerTon: 1200, amount: 10_812_600 });
     // 9010,5 x 47,13 = 424.664,865 -> 424.665
-    expect(q.lines[1].amount).toBe(424_665);
-  });
-
-  it('PBM batu split memakai tarif pengawasan khusus', () => {
-    const q = quotePnbp(
-      {
-        service: PBM,
-        tonnage: 1000,
-        pod: 'Muara Berau',
-        shipmentType: 'Batu Split',
-      },
-      RATES,
-    );
-    expect(q.lines[1]).toMatchObject({ ratePerTon: 353.75, amount: 353_750 });
+    expect(q.lines.find((l) => l.key === 'jasaPbm')?.amount).toBe(424_665);
   });
 
   it('RKBM rumus user (contoh 7.500 MT): barang 350/700 tetap + jasa PBM 62,31 (= invoice INV AMP PNBP)', () => {
@@ -395,10 +380,115 @@ describe('pnbpFields', () => {
     );
     expect(pnbpFields(q)).toEqual({
       pnbpBarangAmount: 700_000,
-      pnbpPengawasanAmount: 58_940,
+      pnbpPengawasanAmount: 0,
       pnbpJasaPbmAmount: 62_310,
-      totalPnbpReimbursement: 821_250,
+      pnbpAlatBeratAmount: 0,
+      totalPnbpReimbursement: 762_310,
     });
     expect(pnbpFields(undefined).totalPnbpReimbursement).toBe(0);
+  });
+});
+
+describe('PNBP Jasa Alat Berat = tabel harga sewa x 20% (PBM Muara Jawa, 8 Des 2026)', () => {
+  // Surat 002/GSB-MAM/VI/2025, kolom Muara Jawa
+  const TIERS: AlatBeratTier[] = [
+    { minTon: 10_000, maxTon: 29_999, hargaSewa: 154_500_000 },
+    { minTon: 30_000, maxTon: 45_999, hargaSewa: 172_000_000 },
+    { minTon: 46_000, maxTon: 55_999, hargaSewa: 177_000_000 },
+    { minTon: 56_000, maxTon: 60_000, hargaSewa: 182_000_000 },
+  ];
+  const MJ: PnbpRate = {
+    portName: 'Muara Jawa',
+    barangEksporPerTon: 1200,
+    barangDomestikPerTon: 600,
+    pbmPerTon: 47.13,
+    alatBeratTiers: TIERS,
+  };
+  const pbm = (
+    tonnage: number,
+    extra: Partial<Parameters<typeof quotePnbp>[0]> = {},
+  ) =>
+    quotePnbp(
+      {
+        service: PBM,
+        tonnage,
+        pod: 'Muara Jawa',
+        activityType: 'Domestik',
+        ...extra,
+      },
+      [MJ],
+    );
+  const alatBerat = (tonnage: number) =>
+    pbm(tonnage).lines.find((l) => l.key === 'alatBerat')?.amount;
+
+  it('harga sewa tier x 20%', () => {
+    expect(alatBerat(10_000)).toBe(30_900_000);
+    expect(alatBerat(29_999)).toBe(30_900_000);
+    expect(alatBerat(30_000)).toBe(34_400_000);
+    expect(alatBerat(46_000)).toBe(35_400_000);
+    expect(alatBerat(56_000)).toBe(36_400_000);
+    expect(alatBerat(60_000)).toBe(36_400_000);
+  });
+
+  it('di luar tabel memakai tier terdekat; tonase desimal di celah tier ikut tier bawah', () => {
+    expect(alatBerat(5_500)).toBe(30_900_000);
+    expect(alatBerat(75_000)).toBe(36_400_000);
+    expect(alatBerat(29_999.5)).toBe(30_900_000);
+  });
+
+  it('satu baris alat berat (bukan per MT) setelah barang & jasa PBM, masuk total & field invoice', () => {
+    const q = pbm(5_500);
+    expect(q.lines.map((l) => l.key)).toEqual([
+      'barang',
+      'jasaPbm',
+      'alatBerat',
+    ]);
+    const line = q.lines.find((l) => l.key === 'alatBerat');
+    expect(line).toMatchObject({
+      label: 'PNBP Jasa Alat Berat',
+      rateLabel: '20% × Rp 154.500.000, muatan 10.000–29.999 MT',
+    });
+    // 3.300.000 + 30.900.000 + 259.215
+    expect(q.total).toBe(34_459_215);
+    expect(pnbpFields(q)).toMatchObject({
+      pnbpPengawasanAmount: 0,
+      pnbpAlatBeratAmount: 30_900_000,
+    });
+  });
+
+  it('persentase bisa diatur di Master', () => {
+    const q = quotePnbp({ service: PBM, tonnage: 20_000, pod: 'Muara Jawa' }, [
+      { ...MJ, alatBeratPercent: 10 },
+    ]);
+    expect(q.lines.find((l) => l.key === 'alatBerat')?.amount).toBe(15_450_000);
+  });
+
+  it('hanya PBM: RKBM, lokasi tanpa tabel (juga batu split), tonase 0, dan PNBP gratis tidak dikenakan', () => {
+    const rkbm = quotePnbp(
+      { service: RKBM, tonnage: 20_000, pod: 'Muara Jawa' },
+      [MJ],
+    );
+    expect(rkbm.lines.map((l) => l.key)).not.toContain('alatBerat');
+    for (const shipmentType of ['Batu Bara', 'Batu Split']) {
+      const berau = quotePnbp(
+        { service: PBM, tonnage: 20_000, pod: 'Muara Berau', shipmentType },
+        RATES,
+      );
+      expect(berau.lines.map((l) => l.key)).toEqual(['barang', 'jasaPbm']);
+      expect(pnbpFields(berau).pnbpAlatBeratAmount).toBe(0);
+    }
+    expect(alatBerat(0)).toBeUndefined();
+    expect(pbm(20_000, { polJettyType: 'Private' }).total).toBe(0);
+  });
+
+  it('alatBeratTierFor mengabaikan baris tidak lengkap', () => {
+    expect(
+      alatBeratTierFor(20_000, [
+        { minTon: Number.NaN, hargaSewa: 1 },
+        { minTon: 0, hargaSewa: 0 },
+        { minTon: 10_000, hargaSewa: 100 },
+      ]),
+    ).toEqual({ minTon: 10_000, hargaSewa: 100 });
+    expect(alatBeratTierFor(20_000, [])).toBeUndefined();
   });
 });
