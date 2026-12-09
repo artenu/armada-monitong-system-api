@@ -453,6 +453,7 @@ export class InvoicesService {
         pnbpBarangAmount: pnbpOf('pnbpBarangAmount'),
         pnbpPengawasanAmount: pnbpOf('pnbpPengawasanAmount'),
         pnbpJasaPbmAmount: pnbpOf('pnbpJasaPbmAmount'),
+        pnbpAlatBeratAmount: pnbpOf('pnbpAlatBeratAmount'),
         totalPnbpReimbursement: num(pnbpInvoice?.pnbpAmount),
         pnbpInvoiceNo: pnbpInvoice?.invoiceNo ?? null,
         invoices: invoices.map((i) => ({

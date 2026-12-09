@@ -5,6 +5,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
   Min,
   MinLength,
@@ -91,6 +92,22 @@ export class ContractRateCoreDto {
   locationRates?: ContractLocationRateCoreDto[];
 }
 
+/** Satu baris harga sewa alat berat per rentang tonase (dasar PNBP Jasa Alat Berat) */
+export class AlatBeratTierDto {
+  @IsNumber({}, { message: 'Tonase awal tier harus berupa angka' })
+  @Min(0)
+  minTon!: number;
+
+  @IsOptional()
+  @IsNumber({}, { message: 'Tonase akhir tier harus berupa angka' })
+  @Min(0)
+  maxTon?: number;
+
+  @IsNumber({}, { message: 'Harga sewa alat berat harus berupa angka' })
+  @Min(0)
+  hargaSewa!: number;
+}
+
 export class PnbpRateCoreDto {
   @IsOptional()
   @IsString()
@@ -111,10 +128,18 @@ export class PnbpRateCoreDto {
   @Min(0)
   barangDomestikPerTon?: number;
 
+  /** PNBP Jasa Alat Berat (PBM) = harga sewa tier x persen ini */
   @IsOptional()
-  @IsNumber({}, { message: 'Tarif harus berupa angka' })
+  @IsNumber({}, { message: 'Persentase alat berat harus berupa angka' })
   @Min(0)
-  pengawasanPerTon?: number;
+  @Max(100)
+  alatBeratPercent?: number;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => AlatBeratTierDto)
+  alatBeratTiers?: AlatBeratTierDto[];
 
   @IsOptional()
   @IsIn(STATUSES, { message: statusMessage })

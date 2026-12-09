@@ -57,6 +57,7 @@ export const requiredDocs = (
     case 'customs':
       return [
         { label: 'PEB (Pemberitahuan Ekspor)', anyOf: ['pebDocUrl'] },
+        { label: 'NPE (Nota Pelayanan Ekspor)', anyOf: ['npeDocUrl'] },
         ...(data.includeCoo === true
           ? [{ label: 'COO (Certificate of Origin)', anyOf: ['cooDocUrl'] }]
           : []),

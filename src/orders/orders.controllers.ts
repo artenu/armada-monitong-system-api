@@ -51,6 +51,12 @@ export class OrdersController {
     return this.orders.findOne(id);
   }
 
+  /** Riwayat kejadian order (audit log order + invoice-nya), urut dari yang paling awal */
+  @Get(':id/timeline')
+  timeline(@Param('id') id: string) {
+    return this.orders.timeline(id);
+  }
+
   @Post()
   @Roles('sales', 'sales_ops')
   @ApiBody(FLEXIBLE_BODY)

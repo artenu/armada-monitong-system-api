@@ -2294,11 +2294,9 @@
       "portName": "Muara Berau",
       "barangEksporPerTon": 1400,
       "barangDomestikPerTon": 700,
-      "pengawasanPerTon": 58.94,
       "pbmPerTon": 62.31,
-      "alatBeratLumpsum": 35000000,
       "skRef": "PP No. 15 Tahun 2016 / KSOP Muara Berau",
-      "notes": "STS Muara Berau (Ekspor Rp 1.400/MT, Lokal Rp 700/MT, Pengawasan Rp 58,94/MT).",
+      "notes": "STS Muara Berau (Ekspor Rp 1.400/MT, Lokal Rp 700/MT).",
       "docName": "SK_KSOP_Muara_Berau_PNBP.pdf",
       "docUrl": "#",
       "status": "Aktif"
@@ -2308,23 +2306,42 @@
       "portName": "Muara Jawa",
       "barangEksporPerTon": 1400,
       "barangDomestikPerTon": 600,
-      "pengawasanPerTon": 47.13,
       "pbmPerTon": 62.31,
-      "alatBeratLumpsum": 35000000,
       "skRef": "PP No. 15 Tahun 2016 / KSOP Muara Jawa",
-      "notes": "STS Muara Jawa (Ekspor Rp 1.400/MT, Lokal Rp 600/MT, Pengawasan Rp 47,13/MT).",
+      "notes": "STS Muara Jawa (Ekspor Rp 1.400/MT, Lokal Rp 600/MT). Jasa Alat Berat (PBM) = harga sewa alat berat per tier x 20% (surat 002/GSB-MAM/VI/2025).",
       "docName": "SK_KSOP_Muara_Jawa_PNBP.pdf",
       "docUrl": "#",
-      "status": "Aktif"
+      "status": "Aktif",
+      "alatBeratPercent": 20,
+      "alatBeratTiers": [
+        {
+          "minTon": 10000,
+          "maxTon": 29999,
+          "hargaSewa": 154500000
+        },
+        {
+          "minTon": 30000,
+          "maxTon": 45999,
+          "hargaSewa": 172000000
+        },
+        {
+          "minTon": 46000,
+          "maxTon": 55999,
+          "hargaSewa": 177000000
+        },
+        {
+          "minTon": 56000,
+          "maxTon": 60000,
+          "hargaSewa": 182000000
+        }
+      ]
     },
     {
       "id": "PNBP-SMD-001",
       "portName": "Samarinda",
       "barangEksporPerTon": 1400,
       "barangDomestikPerTon": 500,
-      "pengawasanPerTon": 54,
       "pbmPerTon": 60,
-      "alatBeratLumpsum": 30000000,
       "skRef": "KSOP Kelas II Samarinda",
       "notes": "Wilayah Operasional Sungai Mahakam & Pangkalan Samarinda.",
       "status": "Aktif"
@@ -2334,9 +2351,7 @@
       "portName": "Balikpapan",
       "barangEksporPerTon": 1400,
       "barangDomestikPerTon": 650,
-      "pengawasanPerTon": 55,
       "pbmPerTon": 62,
-      "alatBeratLumpsum": 35000000,
       "skRef": "KSOP Kelas I Balikpapan",
       "notes": "Wilayah Pelabuhan Semayang & Teluk Balikpapan.",
       "status": "Aktif"

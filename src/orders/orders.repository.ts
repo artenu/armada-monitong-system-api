@@ -27,7 +27,58 @@ export class OrdersRepository {
 
   toResponse(order: Order): OrderItemResponse {
     const data = (order.data ?? {}) as Record<string, unknown>;
-    return { ...data, id: order.orderNo, status: order.status };
+    return {
+      ...data,
+      id: order.orderNo,
+      status: order.status,
+      // Waktu dari kolom server (Tgl. Order & "update terakhir" di Dashboard)
+      createdAt: order.createdAt.toISOString(),
+      updatedAt: order.updatedAt.toISOString(),
+    };
+  }
+
+  /**
+   * Audit log order beserta invoice-nya (termasuk yang dibatalkan), urut dari yang paling awal,
+   * plus role & departemen pelakunya untuk timeline Detail Order.
+   */
+  async auditTrail(order: Order) {
+    const invoices = await this.prisma.invoice.findMany({
+      where: { orderId: order.id },
+      select: { id: true },
+    });
+    const rows = await this.prisma.auditLog.findMany({
+      where: {
+        OR: [
+          { entity: 'order', entityId: order.orderNo },
+          ...(invoices.length > 0
+            ? [
+                {
+                  entity: 'invoice',
+                  entityId: { in: invoices.map((i) => i.id) },
+                },
+              ]
+            : []),
+        ],
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: 500,
+    });
+    const userIds = [
+      ...new Set(rows.map((r) => r.userId).filter((id): id is string => !!id)),
+    ];
+    const users =
+      userIds.length > 0
+        ? await this.prisma.user.findMany({
+            where: { id: { in: userIds } },
+            select: { id: true, role: true, department: true },
+          })
+        : [];
+    return {
+      rows,
+      actors: new Map(
+        users.map((u) => [u.id, { role: u.role, department: u.department }]),
+      ),
+    };
   }
 
   async list(where: Prisma.OrderWhereInput = {}) {

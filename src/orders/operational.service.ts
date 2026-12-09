@@ -17,6 +17,7 @@ import {
   applyFleetFinalDsr,
   applyFleetPositions,
   applyTotalFinalDsr,
+  type FleetPair,
   type FleetPositionInput,
   orderFleetPairs,
   storedFleetPairs,
@@ -30,7 +31,7 @@ import {
   resolveOperationalStatus,
 } from './order-workflow.js';
 import { OrdersRepository } from './orders.repository.js';
-import { missingRequiredDocs } from './required-docs.js';
+import { missingRequiredDocs, serviceKind } from './required-docs.js';
 
 const textOf = (v: unknown) =>
   typeof v === 'string' && v.trim() ? v.trim() : undefined;
@@ -188,6 +189,7 @@ export class OperationalService {
     });
     await this.audit.record(user, 'order.position_update', 'order', orderNo, {
       ...(position ? { position } : {}),
+      ...(notes ? { notes } : {}),
       ...(fleetRows
         ? { fleetPositions: fleetRows.map((r) => textOf(r.position) ?? null) }
         : {}),
@@ -227,7 +229,13 @@ export class OperationalService {
     if (!isBillingStage(order.status)) {
       this.assertRequiredDocs(orderNo, order.service, stored);
     }
-    const fleet = this.resolveFinalDsr(orderNo, stored, dto);
+    const fleet = this.resolveFinalDsr(
+      orderNo,
+      stored,
+      dto,
+      serviceKind(order.service) === 'rkbm',
+    );
+    const pnbpDocUrl = dto.pnbpDocUrl?.trim();
     const updated = await this.orders.update(
       order,
       {
@@ -235,18 +243,27 @@ export class OperationalService {
         ...(dto.isBongkar
           ? { dischargeEndDate: dto.completeDate }
           : { loadingEndDate: dto.completeDate }),
-        finalDsr: fleet.finalDsr,
+        // RKBM tanpa Final DSR: kosongkan, PNBP & tagihan memakai estimasi tonase
+        finalDsr: fleet.finalDsr ?? null,
         ...(fleet.fleetPairs ? { fleetPairs: fleet.fleetPairs } : {}),
+        ...(pnbpDocUrl
+          ? {
+              pnbpDocUrl,
+              pnbpDocName:
+                dto.pnbpDocName?.trim() || pnbpDocUrl.split('/').pop(),
+            }
+          : {}),
       },
       resolveCompleteStatus(order.status),
     );
     await this.audit.record(user, 'order.complete', 'order', orderNo, {
       from: order.status,
       to: updated.status,
-      finalDsr: fleet.finalDsr,
+      finalDsr: fleet.finalDsr ?? null,
       ...(dto.fleetPairs
-        ? { fleetFinalDsr: dto.fleetPairs.map((p) => p.finalDsr) }
+        ? { fleetFinalDsr: dto.fleetPairs.map((p) => p.finalDsr ?? null) }
         : {}),
+      ...(pnbpDocUrl ? { pnbpDoc: pnbpDocUrl } : {}),
     });
     return this.orders.toResponse(updated);
   }
@@ -254,21 +271,27 @@ export class OperationalService {
   /**
    * Final DSR order: dari rincian per pasangan armada bila dikirim (total dihitung server),
    * atau dari total saja (frontend lama / order tanpa pasangan armada).
+   * RKBM (`optional`): Final DSR boleh kosong.
    */
   private resolveFinalDsr(
     orderNo: string,
     stored: Record<string, unknown>,
     dto: CompleteOperationDto,
-  ) {
+    optional: boolean,
+  ): { finalDsr: number | undefined; fleetPairs?: FleetPair[] } {
     if (dto.fleetPairs) {
       return applyFleetFinalDsr(
         orderFleetPairs(stored),
         dto.fleetPairs,
         orderNo,
+        { optional },
       );
     }
     const pairs = storedFleetPairs(stored);
-    if (dto.finalDsr === undefined) {
+    if (dto.finalDsr === undefined || dto.finalDsr === null) {
+      if (optional) {
+        return { finalDsr: undefined };
+      }
       throw validationException([
         { field: 'finalDsr', message: 'Final DSR wajib diisi' },
       ]);
