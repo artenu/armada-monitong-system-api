@@ -252,24 +252,6 @@ export class CompleteOperationDto {
   @IsOptional()
   @IsBoolean()
   isBongkar?: boolean;
-
-  @ApiPropertyOptional({
-    example: '/uploads/3f2b9c1e-6d1a-4c55-9e0b-2a7d8f1c0b11.pdf',
-    description:
-      'Dokumen PNBP (RKBM), dari POST /files. Tidak dikirim = dokumen tersimpan dipertahankan.',
-  })
-  @IsOptional()
-  @IsString()
-  @Matches(/^\/uploads\/[\w.-]+$/, {
-    message: 'Dokumen PNBP harus berupa berkas hasil unggah (/uploads/...)',
-  })
-  pnbpDocUrl?: string;
-
-  @ApiPropertyOptional({ example: 'Bukti PNBP RKBM.pdf' })
-  @IsOptional()
-  @IsString()
-  @MaxLength(300)
-  pnbpDocName?: string;
 }
 
 export class MarkReceivedDto {

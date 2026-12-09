@@ -80,11 +80,8 @@ describe('describeAudit', () => {
       describeAudit('order.complete', {
         to: 'Siap Ditagihkan',
         finalDsr: null,
-        pnbpDoc: '/uploads/x.pdf',
       })?.note,
-    ).toBe(
-      'Final DSR belum diisi (memakai estimasi tonase) · Dokumen PNBP diunggah',
-    );
+    ).toBe('Final DSR belum diisi (memakai estimasi tonase)');
   });
 
   it('invoice: nomor, pihak & nominal', () => {
