@@ -235,7 +235,6 @@ export class OperationalService {
       dto,
       serviceKind(order.service) === 'rkbm',
     );
-    const pnbpDocUrl = dto.pnbpDocUrl?.trim();
     const updated = await this.orders.update(
       order,
       {
@@ -246,13 +245,6 @@ export class OperationalService {
         // RKBM tanpa Final DSR: kosongkan, PNBP & tagihan memakai estimasi tonase
         finalDsr: fleet.finalDsr ?? null,
         ...(fleet.fleetPairs ? { fleetPairs: fleet.fleetPairs } : {}),
-        ...(pnbpDocUrl
-          ? {
-              pnbpDocUrl,
-              pnbpDocName:
-                dto.pnbpDocName?.trim() || pnbpDocUrl.split('/').pop(),
-            }
-          : {}),
       },
       resolveCompleteStatus(order.status),
     );
@@ -263,7 +255,6 @@ export class OperationalService {
       ...(dto.fleetPairs
         ? { fleetFinalDsr: dto.fleetPairs.map((p) => p.finalDsr ?? null) }
         : {}),
-      ...(pnbpDocUrl ? { pnbpDoc: pnbpDocUrl } : {}),
     });
     return this.orders.toResponse(updated);
   }

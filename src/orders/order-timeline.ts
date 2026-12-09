@@ -126,12 +126,10 @@ export const describeAudit = (
       const finalDsr = num(d.finalDsr);
       return {
         title: 'Selesai Muat/Bongkar — diteruskan ke Finance',
-        note: joinNotes(
+        note:
           finalDsr !== undefined
             ? `Final DSR ${formatMt(finalDsr)}`
             : 'Final DSR belum diisi (memakai estimasi tonase)',
-          text(d.pnbpDoc) ? 'Dokumen PNBP diunggah' : undefined,
-        ),
         status: to,
       };
     }
