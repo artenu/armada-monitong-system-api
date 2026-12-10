@@ -66,7 +66,7 @@ export const configureApp = (app: NestExpressApplication) => {
     dotfiles: 'deny',
     fallthrough: false,
     setHeaders: (res) => {
-      res.setHeaders('Cache-Control', 'private, max-age=31536000, immutable');
+      res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
     },
   });
 
