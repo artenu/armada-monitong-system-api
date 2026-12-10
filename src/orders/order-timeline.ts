@@ -133,6 +133,14 @@ export const describeAudit = (
         status: to,
       };
     }
+    case 'order.cancel':
+      return {
+        title: text(d.category)
+          ? `Order dibatalkan — ${text(d.category)}`
+          : 'Order dibatalkan',
+        note: text(d.reason),
+        status: to,
+      };
     case 'invoice.create':
       return {
         title: `${invoiceName(d)} diterbitkan`,

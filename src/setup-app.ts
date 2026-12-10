@@ -65,6 +65,9 @@ export const configureApp = (app: NestExpressApplication) => {
     index: false,
     dotfiles: 'deny',
     fallthrough: false,
+    setHeaders: (res) => {
+      res.setHeaders('Cache-Control', 'private, max-age=31536000, immutable');
+    },
   });
 
   const document = SwaggerModule.createDocument(

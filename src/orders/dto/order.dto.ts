@@ -5,6 +5,7 @@ import {
   ArrayMinSize,
   IsArray,
   IsBoolean,
+  IsIn,
   IsNumber,
   IsOptional,
   IsString,
@@ -14,6 +15,10 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import {
+  CANCEL_REASON_CATEGORIES,
+  type CancelReasonCategory,
+} from '../order-workflow.js';
 
 /** "YYYY-MM-DD" atau "YYYY-MM-DDTHH:mm..." */
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}/;
@@ -383,6 +388,25 @@ export class PnbpQuoteDto {
   @IsString()
   @MaxLength(100)
   shipmentType?: string;
+}
+
+export class CancelOrderDto {
+  @ApiProperty({
+    enum: CANCEL_REASON_CATEGORIES,
+    example: 'Dibatalkan customer',
+  })
+  @IsIn(CANCEL_REASON_CATEGORIES, {
+    message: 'Pilih kategori alasan pembatalan',
+  })
+  category!: CancelReasonCategory;
+
+  @ApiProperty({
+    example: 'Customer membatalkan pengiriman karena kapal dialihkan',
+  })
+  @IsString({ message: 'Keterangan pembatalan wajib diisi' })
+  @MinLength(5, { message: 'Keterangan pembatalan minimal 5 karakter' })
+  @MaxLength(500, { message: 'Keterangan pembatalan maksimal 500 karakter' })
+  reason!: string;
 }
 
 export class CancelInvoiceDto {

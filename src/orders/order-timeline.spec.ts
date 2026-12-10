@@ -64,6 +64,21 @@ describe('describeAudit', () => {
     });
   });
 
+  it('pembatalan order: kategori di judul, keterangan jadi note', () => {
+    expect(
+      describeAudit('order.cancel', {
+        from: 'Proses Muat',
+        to: 'Dibatalkan',
+        category: 'Dibatalkan customer',
+        reason: 'Kapal dialihkan ke pelabuhan lain',
+      }),
+    ).toEqual({
+      title: 'Order dibatalkan — Dibatalkan customer',
+      note: 'Kapal dialihkan ke pelabuhan lain',
+      status: 'Dibatalkan',
+    });
+  });
+
   it('Selesai Muat: Final DSR atau keterangan belum diisi (RKBM)', () => {
     expect(
       describeAudit('order.complete', {

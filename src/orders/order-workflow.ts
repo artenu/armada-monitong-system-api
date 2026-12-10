@@ -16,10 +16,39 @@ export const ORDER_STATUSES = [
   'Terkirim',
   'Diterima',
   'Lunas',
+  'Dibatalkan',
 ] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
 export const DRAFT_STATUS: OrderStatus = 'Draft Sales';
+
+/** Order dibatalkan Operasional (soft cancel: data & riwayat tetap ada) */
+export const CANCELLED_STATUS: OrderStatus = 'Dibatalkan';
+
+/**
+ * Order hanya bisa dibatalkan sebelum masuk tahap Finance. Order yang sudah "Siap Ditagihkan"
+ * ke atas sudah menjadi urusan penagihan, jadi tidak dibatalkan dari Operasional.
+ */
+export const CANCELLABLE_STATUSES: readonly string[] = [
+  'Operational',
+  'Proses Muat',
+  'Selesai Muat',
+];
+
+/** Kategori alasan pembatalan (dipilih Ops, plus keterangan wajib) */
+export const CANCEL_REASON_CATEGORIES = [
+  'Dibatalkan customer',
+  'Jadwal kapal batal / berubah',
+  'Armada tidak tersedia',
+  'Order duplikat',
+  'Salah input data',
+  'Lainnya',
+] as const;
+export type CancelReasonCategory = (typeof CANCEL_REASON_CATEGORIES)[number];
+
+export const isCancelled = (status: string) => status === CANCELLED_STATUS;
+export const isCancellable = (status: string) =>
+  CANCELLABLE_STATUSES.includes(status);
 
 /** Status tahap Finance: update dari Operasional tidak boleh memundurkannya */
 export const BILLING_STAGE_STATUSES: readonly string[] = [
@@ -57,6 +86,12 @@ export const PROTECTED_ORDER_KEYS = [
   'updatedAt',
   'deletedAt',
   'createdById',
+  // Diisi server saat order dibatalkan (POST /operational/orders/:id/cancel)
+  'cancelledAt',
+  'cancelledBy',
+  'cancelReasonCategory',
+  'cancelReason',
+  'cancelledFromStatus',
 ] as const;
 
 export const isBillingStage = (status: string) =>

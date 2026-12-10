@@ -24,6 +24,7 @@
     "db:restore": "node scripts/restore-db.mjs",
     "db:export-server": "node scripts/export-for-server.mjs",
     "db:studio": "prisma studio",
+    "uploads:cleanup": "node scripts/cleanup-uploads.mjs",
     "smoke": "npm run build:check && node scripts/smoke-db.mjs",
     "format": "prettier --write \"src/**/*.ts\" \"prisma/**/*.ts\" prisma.config.ts \"scripts/**/*.mjs\"",
     "format:check": "prettier --check \"src/**/*.ts\" \"prisma/**/*.ts\" prisma.config.ts \"scripts/**/*.mjs\"",
