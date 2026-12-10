@@ -17,6 +17,7 @@ import { ResponseMessage } from '../common/response.interceptor.js';
 import { BillingService } from './billing.service.js';
 import {
   CancelInvoiceDto,
+  CancelOrderDto,
   CompleteOperationDto,
   ConfirmPaymentDto,
   MarkReceivedDto,
@@ -147,6 +148,18 @@ export class OperationalController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.operational.complete(id, dto, user);
+  }
+
+  /** Batalkan order (sebelum tahap Finance) dengan kategori + keterangan wajib */
+  @Post(':id/cancel')
+  @HttpCode(200)
+  @ResponseMessage('Order dibatalkan')
+  cancel(
+    @Param('id') id: string,
+    @Body() dto: CancelOrderDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.operational.cancel(id, dto, user);
   }
 }
 

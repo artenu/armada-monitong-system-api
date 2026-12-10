@@ -4,6 +4,8 @@
 # Berkas unggahan pengguna (data, bukan kode) - ikut jadwal backup, bukan git
 /uploads
 /uploads-smoke
+# Karantina pembersihan berkas yatim (npm run uploads:cleanup -- --apply)
+/uploads-trash
 
 # Backup database & cermin uploads (data, bukan kode) - simpan juga di disk/lokasi lain
 /backups

@@ -1,4 +1,6 @@
 import {
+  isCancellable,
+  isCancelled,
   mergePositionHistory,
   nextOrderNo,
   resolveCompleteStatus,
@@ -6,6 +8,27 @@ import {
 } from './order-workflow.js';
 
 describe('order-workflow', () => {
+  describe('pembatalan order', () => {
+    it('boleh dibatalkan sebelum tahap Finance', () => {
+      for (const s of ['Operational', 'Proses Muat', 'Selesai Muat']) {
+        expect(isCancellable(s)).toBe(true);
+      }
+    });
+
+    it('tidak boleh dibatalkan dari Draft, tahap Finance, atau yang sudah batal', () => {
+      for (const s of [
+        'Draft Sales',
+        'Siap Ditagihkan',
+        'Terkirim',
+        'Lunas',
+        'Dibatalkan',
+      ]) {
+        expect(isCancellable(s)).toBe(false);
+      }
+      expect(isCancelled('Dibatalkan')).toBe(true);
+    });
+  });
+
   describe('nextOrderNo', () => {
     it('mulai dari 001 untuk tahun baru', () => {
       expect(nextOrderNo([], '2026')).toBe('JOB-2026-001');

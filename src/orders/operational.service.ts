@@ -7,6 +7,7 @@ import {
   validationException,
 } from '../common/validation.js';
 import type {
+  CancelOrderDto,
   CompleteOperationDto,
   UpdateDsrDocsDto,
   UpdatePositionDto,
@@ -23,13 +24,17 @@ import {
   storedFleetPairs,
 } from './fleet-pairs.js';
 import {
+  CANCELLED_STATUS,
   DRAFT_STATUS,
   isBillingStage,
+  isCancellable,
+  isCancelled,
   mergePositionHistory,
   PROTECTED_ORDER_KEYS,
   resolveCompleteStatus,
   resolveOperationalStatus,
 } from './order-workflow.js';
+import { assertNotBeforeCommenced } from './operation-dates.js';
 import { OrdersRepository } from './orders.repository.js';
 import { missingRequiredDocs, serviceKind } from './required-docs.js';
 
@@ -94,6 +99,16 @@ export class OperationalService {
       ...changes
     } = omitKeys(payload, PROTECTED_ORDER_KEYS);
     const stored = (order.data ?? {}) as Record<string, unknown>;
+    if ('commencedDate' in changes || 'completedDate' in changes) {
+      const merged = { ...stored, ...changes };
+      assertNotBeforeCommenced(
+        order.service,
+        merged.commencedDate,
+        merged.completedDate,
+        'completedDate',
+        'Tanggal Completed',
+      );
+    }
     assertPositionUnchanged(
       stored,
       position,
@@ -229,6 +244,13 @@ export class OperationalService {
     if (!isBillingStage(order.status)) {
       this.assertRequiredDocs(orderNo, order.service, stored);
     }
+    assertNotBeforeCommenced(
+      order.service,
+      stored.commencedDate,
+      dto.completeDate,
+      'completeDate',
+      'Tanggal selesai',
+    );
     const fleet = this.resolveFinalDsr(
       orderNo,
       stored,
@@ -255,6 +277,48 @@ export class OperationalService {
       ...(dto.fleetPairs
         ? { fleetFinalDsr: dto.fleetPairs.map((p) => p.finalDsr ?? null) }
         : {}),
+    });
+    return this.orders.toResponse(updated);
+  }
+
+  /**
+   * Batalkan order dari Operasional (soft cancel). Data order, dokumen, dan riwayat tetap
+   * tersimpan; status menjadi "Dibatalkan" dan order tidak bisa diproses lagi.
+   * Hanya sebelum tahap Finance (Operational / Proses Muat / Selesai Muat).
+   */
+  async cancel(orderNo: string, dto: CancelOrderDto, user: AuthUser) {
+    const order = await this.orders.getOrThrow(orderNo);
+    this.assertSentToOps(order.status, orderNo);
+    if (!isCancellable(order.status)) {
+      throw new ConflictException(
+        `Order ${orderNo} berstatus "${order.status}" sudah masuk tahap Finance sehingga tidak bisa dibatalkan dari Operasional. Hubungi tim Finance.`,
+      );
+    }
+    const reason = dto.reason.trim();
+    if (reason.length < 5) {
+      throw validationException([
+        {
+          field: 'reason',
+          message: 'Keterangan pembatalan minimal 5 karakter',
+        },
+      ]);
+    }
+    const updated = await this.orders.update(
+      order,
+      {
+        cancelledAt: new Date().toISOString(),
+        cancelledBy: user.name,
+        cancelReasonCategory: dto.category,
+        cancelReason: reason,
+        cancelledFromStatus: order.status,
+      },
+      CANCELLED_STATUS,
+    );
+    await this.audit.record(user, 'order.cancel', 'order', orderNo, {
+      from: order.status,
+      to: updated.status,
+      category: dto.category,
+      reason,
     });
     return this.orders.toResponse(updated);
   }
@@ -308,6 +372,11 @@ export class OperationalService {
   }
 
   private assertSentToOps(status: string, orderNo: string) {
+    if (isCancelled(status)) {
+      throw new ConflictException(
+        `Order ${orderNo} sudah dibatalkan sehingga tidak bisa diproses lagi.`,
+      );
+    }
     if (status === DRAFT_STATUS) {
       throw new ConflictException(
         `Order ${orderNo} masih "${DRAFT_STATUS}" dan belum dikirim ke tim Operasional.`,
