@@ -1,0 +1,67 @@
+# CI: runs on GitHub's servers for every PR and push to develop/main.
+# Nothing here touches the office server; deploying stays manual (deploy-release.ps1).
+name: CI
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+  workflow_dispatch: # "Run workflow" button in the Actions tab
+
+# A newer push to the same branch/PR cancels the older run
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Lint, test & build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    # Throwaway PostgreSQL for this run only (same major version as production)
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: armada
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: armada_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U armada -d armada_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      # prisma.config.ts needs DATABASE_URL even for `prisma generate` during npm ci
+      DATABASE_URL: postgresql://armada:ci_password@localhost:5432/armada_test?schema=public
+      # Test-only value; not a real secret and not used anywhere else
+      JWT_ACCESS_SECRET: ci-only-secret-not-used-anywhere-else-0123456789
+      NODE_ENV: test
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26 # package.json: engines.node >= 26
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Apply database migrations
+        run: npx prisma migrate deploy
+
+      - name: Typecheck, lint, format, unit tests, build
+        run: npm run check
+
+      - name: End-to-end tests
+        run: npm run test:e2e
