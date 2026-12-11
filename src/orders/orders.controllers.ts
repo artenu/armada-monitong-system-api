@@ -11,6 +11,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiTags } from '@nestjs/swagger';
+import { ApiData } from '../common/api-response.js';
 import { CurrentUser, Roles } from '../auth/auth.decorators.js';
 import type { AuthUser } from '../auth/auth-user.js';
 import { ResponseMessage } from '../common/response.interceptor.js';
@@ -29,6 +30,16 @@ import { InvoicesService } from './invoices.service.js';
 import { OperationalService } from './operational.service.js';
 import { OrdersService } from './orders.service.js';
 import { PnbpService } from './pnbp.service.js';
+import {
+  InvoiceNumberCheckDto,
+  InvoiceResponseDto,
+  OrderPnbpResponseDto,
+  PnbpQuoteResponseDto,
+} from './dto/billing-response.dto.js';
+import {
+  OrderResponseDto,
+  OrderTimelineEntryDto,
+} from './dto/order-response.dto.js';
 
 /** Body fleksibel: objek OrderItem/payload dari frontend (field baru otomatis tersimpan) */
 const FLEXIBLE_BODY = {
@@ -41,23 +52,41 @@ const FLEXIBLE_BODY = {
 export class OrdersController {
   constructor(private readonly orders: OrdersService) {}
 
-  /** Semua role yang login boleh membaca (dipakai Dashboard & halaman Jobs) */
+  /**
+   * Daftar semua order
+   *
+   * @remarks Bisa dibaca semua role (Dashboard dan Job Sales). Urut dari yang terbaru.
+   */
+  @ApiData([OrderResponseDto], 401)
   @Get()
   findAll() {
     return this.orders.findAll();
   }
 
+  /** Detail satu order */
+  @ApiData(OrderResponseDto, 401, 404)
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.orders.findOne(id);
   }
 
-  /** Riwayat kejadian order (audit log order + invoice-nya), urut dari yang paling awal */
+  /**
+   * Riwayat kejadian order
+   *
+   * @remarks Gabungan kejadian order dan invoice-nya, urut dari yang paling awal.
+   */
+  @ApiData([OrderTimelineEntryDto], 401, 404)
   @Get(':id/timeline')
   timeline(@Param('id') id: string) {
     return this.orders.timeline(id);
   }
 
+  /**
+   * Buat order baru
+   *
+   * @remarks Nomor job dibuat server dan statusnya "Draft Sales".
+   */
+  @ApiData(OrderResponseDto, 401, 422)
   @Post()
   @Roles('sales', 'sales_ops')
   @ApiBody(FLEXIBLE_BODY)
@@ -66,6 +95,12 @@ export class OrdersController {
     return this.orders.create(body, user);
   }
 
+  /**
+   * Ubah order Draft
+   *
+   * @remarks Hanya untuk order "Draft Sales". Field yang tidak dikirim tidak berubah.
+   */
+  @ApiData(OrderResponseDto, 401, 404, 409, 422)
   @Put(':id')
   @Roles('sales', 'sales_ops')
   @ApiBody(FLEXIBLE_BODY)
@@ -78,6 +113,12 @@ export class OrdersController {
     return this.orders.update(id, body, user);
   }
 
+  /**
+   * Hapus order Draft
+   *
+   * @remarks Hanya untuk order "Draft Sales".
+   */
+  @ApiData(null, 401, 404, 409)
   @Delete(':id')
   @Roles('sales', 'sales_ops')
   @ResponseMessage('Draft order berhasil dihapus')
@@ -85,6 +126,12 @@ export class OrdersController {
     return this.orders.remove(id, user);
   }
 
+  /**
+   * Kirim order Draft ke Operasional
+   *
+   * @remarks Status menjadi "Operational"; setelah itu Sales tidak bisa mengubah order.
+   */
+  @ApiData(OrderResponseDto, 401, 404, 409)
   @Post(':id/send-to-ops')
   @HttpCode(200)
   @Roles('sales', 'sales_ops')
@@ -101,11 +148,25 @@ export class OrdersController {
 export class OperationalController {
   constructor(private readonly operational: OperationalService) {}
 
+  /**
+   * Daftar order di Operasional
+   *
+   * @remarks Semua order selain "Draft Sales", termasuk yang sudah di tahap Finance dan yang
+   * dibatalkan.
+   */
+  @ApiData([OrderResponseDto], 401)
   @Get()
   findAll() {
     return this.operational.findAll();
   }
 
+  /**
+   * Simpan Update Ops
+   *
+   * @remarks Jadwal, dokumen, dan catatan lapangan. Lokasi armada tidak diubah di sini; pakai
+   * endpoint position. Tanggal Completed tidak boleh lebih awal dari Commenced (kecuali RKBM).
+   */
+  @ApiData(OrderResponseDto, 401, 404, 409, 422)
   @Put(':id')
   @ApiBody(FLEXIBLE_BODY)
   @ResponseMessage('Data operasional berhasil disimpan')
@@ -117,7 +178,13 @@ export class OperationalController {
     return this.operational.update(id, body, user);
   }
 
-  /** Update lokasi armada dari Dashboard / Tracking Lokasi (Update Ops tidak mengubah lokasi) */
+  /**
+   * Update lokasi armada
+   *
+   * @remarks Dipakai Dashboard dan Tracking Lokasi. Riwayat perpindahan disusun server. Ditolak
+   * setelah order masuk tahap Finance.
+   */
+  @ApiData(OrderResponseDto, 401, 404, 409, 422)
   @Put(':id/position')
   @ResponseMessage('Lokasi armada berhasil diperbarui')
   updatePosition(
@@ -128,7 +195,12 @@ export class OperationalController {
     return this.operational.updatePosition(id, dto, user);
   }
 
-  /** Lengkapi dokumen DSR per pasangan armada setelah Selesai Muat/Bongkar (angka DSR terkunci) */
+  /**
+   * Lengkapi dokumen DSR per pasangan armada
+   *
+   * @remarks Hanya setelah Selesai Muat/Bongkar. Angka Final DSR tidak berubah.
+   */
+  @ApiData(OrderResponseDto, 401, 404, 409, 422)
   @Put(':id/dsr-docs')
   @ResponseMessage('Dokumen DSR berhasil disimpan')
   updateDsrDocs(
@@ -139,6 +211,13 @@ export class OperationalController {
     return this.operational.updateDsrDocs(id, dto, user);
   }
 
+  /**
+   * Selesaikan muat/bongkar dan teruskan ke Finance
+   *
+   * @remarks Status menjadi "Siap Ditagihkan". Dokumen wajib harus lengkap dan Final DSR wajib
+   * diisi (opsional untuk RKBM).
+   */
+  @ApiData(OrderResponseDto, 401, 404, 409, 422)
   @Post(':id/complete')
   @HttpCode(200)
   @ResponseMessage('Operasional selesai, order siap ditagihkan')
@@ -150,7 +229,13 @@ export class OperationalController {
     return this.operational.complete(id, dto, user);
   }
 
-  /** Batalkan order (sebelum tahap Finance) dengan kategori + keterangan wajib */
+  /**
+   * Batalkan order dengan alasan
+   *
+   * @remarks Hanya sebelum tahap Finance (Operational, Proses Muat, Selesai Muat). Data dan
+   * riwayat tetap tersimpan, tetapi order tidak bisa diproses lagi.
+   */
+  @ApiData(OrderResponseDto, 401, 404, 409, 422)
   @Post(':id/cancel')
   @HttpCode(200)
   @ResponseMessage('Order dibatalkan')
@@ -174,31 +259,50 @@ export class BillingController {
     private readonly pnbp: PnbpService,
   ) {}
 
+  /**
+   * Daftar order di tahap Finance
+   *
+   * @remarks Order berstatus "Siap Ditagihkan" sampai "Lunas".
+   */
+  @ApiData([OrderResponseDto], 401)
   @Get()
   findAll() {
     return this.billing.findAll();
   }
 
   /**
-   * Rincian PNBP order dari Master Data Tarif PNBP (tonase = Final DSR). `billedIn` = invoice
-   * aktif yang sudah memuat PNBP (PNBP hanya ditagih sekali per order).
+   * Rincian PNBP satu order
+   *
+   * @remarks Dihitung dari Master Tarif PNBP dengan tonase Final DSR (atau estimasi tonase bila
+   * kosong). `billedIn` berisi invoice aktif yang sudah memuat PNBP, karena PNBP hanya ditagih
+   * sekali per order.
    */
+  @ApiData(OrderPnbpResponseDto, 401, 404)
   @Get(':id/pnbp')
   pnbpForOrder(@Param('id') id: string) {
     return this.pnbp.quoteForOrderNo(id);
   }
 
-  /** Semua invoice milik satu order */
+  /**
+   * Daftar invoice satu order
+   *
+   * @remarks Termasuk invoice yang dibatalkan.
+   */
+  @ApiData([InvoiceResponseDto], 401)
   @Get(':id/invoices')
   listInvoices(@Param('id') id: string) {
     return this.invoices.list({ orderNo: id });
   }
 
   /**
-   * Terbitkan invoice baru untuk order (boleh lebih dari satu, ke pihak berbeda).
-   * Body: { invoiceNo, invoiceDate, dueDate?, billTo?, items?: [{ itemCode?, description, qty, unit?, unitPrice }],
-   *         subtotal? (bila tanpa items), discount?, includePph23?, pnbpAmount?, ...field lain }
+   * Terbitkan invoice untuk order
+   *
+   * @remarks Satu order boleh punya beberapa invoice ke pihak berbeda. Wajib: `invoiceNo`,
+   * `invoiceDate`, `invoiceDocUrl`, dan salah satu dari `items` (description, qty, unitPrice,
+   * itemCode, unit) atau `subtotal`. Opsional: `dueDate`, `billTo`, `discount`, `includePph23`,
+   * `includePnbp`. PPN, PPh 23, PNBP, dan total dihitung server.
    */
+  @ApiData(InvoiceResponseDto, 401, 404, 409, 422)
   @Post(':id/invoices')
   @ApiBody(FLEXIBLE_BODY)
   @ResponseMessage('Invoice berhasil diterbitkan')
@@ -210,6 +314,13 @@ export class BillingController {
     return this.invoices.create(id, body, user);
   }
 
+  /**
+   * Terbitkan invoice (endpoint lama)
+   *
+   * @remarks Mengembalikan data order, bukan invoice. Untuk kode baru pakai POST
+   * /billing/orders/{id}/invoices.
+   */
+  @ApiData(OrderResponseDto, 401, 404, 409, 422)
   @Post(':id/invoice')
   @HttpCode(200)
   @ApiBody(FLEXIBLE_BODY)
@@ -222,6 +333,13 @@ export class BillingController {
     return this.billing.processInvoice(id, body, user);
   }
 
+  /**
+   * Tandai invoice order diterima customer (endpoint lama)
+   *
+   * @remarks Menandai semua invoice order yang berstatus "Terkirim". Untuk satu invoice pakai
+   * PATCH /billing/invoices/{id}/received.
+   */
+  @ApiData(OrderResponseDto, 401, 404, 409, 422)
   @Patch(':id/received')
   @ResponseMessage('Invoice dikonfirmasi diterima customer')
   markAsReceived(
@@ -232,6 +350,13 @@ export class BillingController {
     return this.billing.markAsReceived(id, dto, user);
   }
 
+  /**
+   * Konfirmasi pembayaran order (endpoint lama)
+   *
+   * @remarks Melunasi semua invoice aktif milik order. Untuk satu invoice pakai POST
+   * /billing/invoices/{id}/payment.
+   */
+  @ApiData(OrderResponseDto, 401, 404, 409, 422)
   @Post(':id/payment')
   @HttpCode(200)
   @ResponseMessage('Pembayaran dikonfirmasi lunas')
@@ -251,6 +376,12 @@ export class BillingController {
 export class InvoicesController {
   constructor(private readonly invoices: InvoicesService) {}
 
+  /**
+   * Daftar invoice
+   *
+   * @remarks Bisa disaring dengan `orderNo` dan `status` (Terkirim, Diterima, Lunas, Batal).
+   */
+  @ApiData([InvoiceResponseDto], 401)
   @Get()
   findAll(
     @Query('orderNo') orderNo?: string,
@@ -259,17 +390,30 @@ export class InvoicesController {
     return this.invoices.list({ orderNo, status });
   }
 
-  /** Cek nomor invoice manual sebelum disimpan: { available, message } */
+  /**
+   * Cek apakah nomor invoice masih tersedia
+   *
+   * @remarks Huruf besar/kecil dianggap sama.
+   */
+  @ApiData(InvoiceNumberCheckDto, 401)
   @Get('check-number')
   checkNumber(@Query('invoiceNo') invoiceNo: string) {
     return this.invoices.checkNumber(invoiceNo);
   }
 
+  /** Detail satu invoice */
+  @ApiData(InvoiceResponseDto, 401, 404)
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.invoices.findOne(id);
   }
 
+  /**
+   * Tandai invoice diterima customer
+   *
+   * @remarks Hanya untuk invoice "Terkirim". Tanpa `receivedDate`, tanggal hari ini dipakai.
+   */
+  @ApiData(InvoiceResponseDto, 401, 404, 409, 422)
   @Patch(':id/received')
   @ResponseMessage('Invoice dikonfirmasi diterima customer')
   markReceived(
@@ -280,6 +424,13 @@ export class InvoicesController {
     return this.invoices.markReceived(id, dto.receivedDate, user);
   }
 
+  /**
+   * Konfirmasi pembayaran invoice
+   *
+   * @remarks Hanya untuk invoice "Terkirim" atau "Diterima". Order menjadi "Lunas" setelah semua
+   * invoice aktifnya lunas.
+   */
+  @ApiData(InvoiceResponseDto, 401, 404, 409, 422)
   @Post(':id/payment')
   @HttpCode(200)
   @ResponseMessage('Pembayaran dikonfirmasi lunas')
@@ -296,6 +447,12 @@ export class InvoicesController {
     );
   }
 
+  /**
+   * Batalkan invoice dengan alasan
+   *
+   * @remarks Hanya untuk invoice "Terkirim" atau "Diterima". Nomor invoice bisa dipakai lagi.
+   */
+  @ApiData(InvoiceResponseDto, 401, 404, 409, 422)
   @Post(':id/cancel')
   @HttpCode(200)
   @ResponseMessage('Invoice dibatalkan')
@@ -315,7 +472,12 @@ export class InvoicesController {
 export class PnbpController {
   constructor(private readonly pnbp: PnbpService) {}
 
-  /** Estimasi PNBP untuk form order (Sales) dari Master Data Tarif PNBP */
+  /**
+   * Estimasi PNBP untuk form order
+   *
+   * @remarks Dihitung dari Master Tarif PNBP; tidak menyimpan apa pun.
+   */
+  @ApiData(PnbpQuoteResponseDto, 401, 422)
   @Post('quote')
   @HttpCode(200)
   quote(@Body() dto: PnbpQuoteDto) {

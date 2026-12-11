@@ -110,7 +110,13 @@ export const subtotalMismatch = (
 export const invoiceNoKey = (invoiceNo: string) =>
   invoiceNo.trim().replace(/\s+/g, ' ').toLowerCase();
 
-export type InvoiceStatus = 'Terkirim' | 'Diterima' | 'Lunas' | 'Batal';
+export const INVOICE_STATUSES = [
+  'Terkirim',
+  'Diterima',
+  'Lunas',
+  'Batal',
+] as const;
+export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
 
 /**
  * Status order mengikuti invoice-invoice aktifnya (yang tidak dibatalkan):

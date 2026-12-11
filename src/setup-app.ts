@@ -81,5 +81,7 @@ export const configureApp = (app: NestExpressApplication) => {
       .addBearerAuth()
       .build(),
   );
-  SwaggerModule.setup('api/docs', app, document);
+  if (config.get<string>('NODE_ENV') !== 'production') {
+    SwaggerModule.setup('api/docs', app, document);
+  }
 };

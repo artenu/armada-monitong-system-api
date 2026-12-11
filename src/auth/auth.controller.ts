@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiData } from '../common/api-response.js';
 import { SkipThrottle, Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { ResponseMessage } from '../common/response.interceptor.js';
@@ -27,6 +28,7 @@ import {
   REFRESH_LIMIT_PER_IP,
   THROTTLE_TTL_MS,
 } from './throttle.js';
+import { AuthUserDto, SessionResponseDto } from './dto/session-response.dto.js';
 
 export const REFRESH_COOKIE = 'armada_refresh';
 const REFRESH_COOKIE_PATH = '/api/v1/auth';
@@ -40,7 +42,13 @@ export class AuthController {
     private readonly config: ConfigService,
   ) {}
 
-  /** Login: access token di body JSON, refresh token di cookie httpOnly */
+  /**
+   * Login dengan email dan password
+   *
+   * @remarks Access token ada di `data.token`; refresh token dikirim sebagai cookie httpOnly.
+   * Percobaan login dibatasi per IP dan per akun.
+   */
+  @ApiData(SessionResponseDto, 401, 403, 422, 429)
   @Public()
   @Post('login')
   @HttpCode(200)
@@ -65,7 +73,13 @@ export class AuthController {
     );
   }
 
-  /** Pulihkan sesi dari cookie refresh token (dipanggil frontend saat aplikasi dimuat & saat 401) */
+  /**
+   * Perbarui sesi dari cookie refresh token
+   *
+   * @remarks Dipanggil frontend saat aplikasi dimuat dan saat menerima 401. Refresh token
+   * diganti setiap kali dipakai.
+   */
+  @ApiData(SessionResponseDto, 401, 429)
   @Public()
   @Post('refresh')
   @HttpCode(200)
@@ -89,6 +103,8 @@ export class AuthController {
     }
   }
 
+  /** Logout dari perangkat ini */
+  @ApiData(null)
   @Public()
   @Post('logout')
   @HttpCode(200)
@@ -99,7 +115,12 @@ export class AuthController {
     return null;
   }
 
-  /** Logout dari semua perangkat: semua sesi user ini langsung tidak berlaku */
+  /**
+   * Logout dari semua perangkat
+   *
+   * @remarks Semua sesi user ini langsung tidak berlaku.
+   */
+  @ApiData(null, 401)
   @ApiBearerAuth()
   @Post('logout-all')
   @HttpCode(200)
@@ -113,6 +134,8 @@ export class AuthController {
     return null;
   }
 
+  /** Data user yang sedang login */
+  @ApiData(AuthUserDto, 401)
   @ApiBearerAuth()
   @Get('me')
   me(@CurrentUser() user: AuthUser) {
