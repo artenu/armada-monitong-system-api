@@ -1,8 +1,10 @@
 import {
+  applyDecorators,
   createParamDecorator,
   ExecutionContext,
   SetMetadata,
 } from '@nestjs/common';
+import { ApiErrors } from '../common/api-response.js';
 import type { UserRole } from '../generated/prisma/client.js';
 import type { AuthenticatedRequest, AuthUser } from './auth-user.js';
 
@@ -25,7 +27,8 @@ export const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
  * Batasi endpoint ke role tertentu. Role FULL_ACCESS_ROLES selalu diizinkan.
  * Tanpa @Roles, endpoint bisa diakses semua user yang sudah login.
  */
-export const Roles = (...roles: UserRole[]) => SetMetadata(ROLES_KEY, roles);
+export const Roles = (...roles: UserRole[]) =>
+  applyDecorators(SetMetadata(ROLES_KEY, roles), ApiErrors(403));
 
 /** User yang sedang login (diisi JwtAuthGuard) */
 export const CurrentUser = createParamDecorator(

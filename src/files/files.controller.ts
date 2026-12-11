@@ -7,10 +7,12 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiTags } from '@nestjs/swagger';
+import { ApiData } from '../common/api-response.js';
 import { CurrentUser } from '../auth/auth.decorators.js';
 import type { AuthUser } from '../auth/auth-user.js';
 import { ResponseMessage } from '../common/response.interceptor.js';
 import { FilesService } from './files.service.js';
+import { UploadedFileDto } from './dto/file-response.dto.js';
 
 @ApiTags('Files')
 @ApiBearerAuth()
@@ -18,7 +20,13 @@ import { FilesService } from './files.service.js';
 export class FilesController {
   constructor(private readonly files: FilesService) {}
 
-  /** Unggah satu berkas (field "file"). Respons: { url: "/uploads/<uuid>.pdf" } */
+  /**
+   * Unggah satu berkas
+   *
+   * @remarks Kirim sebagai multipart/form-data di field `file`. Simpan `data.url` dari response
+   * ke field dokumen di order, invoice, atau master data.
+   */
+  @ApiData(UploadedFileDto, 401, 413, 422)
   @Post()
   @UseInterceptors(FileInterceptor('file'))
   @ApiConsumes('multipart/form-data')

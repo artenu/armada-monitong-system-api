@@ -8,7 +8,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { map, type Observable } from 'rxjs';
 
-const RESPONSE_MESSAGE_KEY = 'responseMessage';
+export const RESPONSE_MESSAGE_KEY = 'responseMessage';
 
 /** Pesan sukses untuk response, mis. @ResponseMessage('Order berhasil dibuat') */
 export const ResponseMessage = (message: string) =>
