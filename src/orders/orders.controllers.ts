@@ -297,7 +297,7 @@ export class BillingController {
   /**
    * Terbitkan invoice untuk order
    *
-   * @remarks Satu order boleh punya beberapa invoice ke pihak berbeda. Wajib: `invoiceNo`,
+   * @remarks Satu order hanya satu invoice aktif (409 bila masih ada yang belum Batal). Wajib: `invoiceNo`,
    * `invoiceDate`, `invoiceDocUrl`, dan salah satu dari `items` (description, qty, unitPrice,
    * itemCode, unit) atau `subtotal`. Opsional: `dueDate`, `billTo`, `discount`, `includePph23`,
    * `includePnbp`. PPN, PPh 23, PNBP, dan total dihitung server.
