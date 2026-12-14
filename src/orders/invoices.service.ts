@@ -78,7 +78,8 @@ export interface CreateInvoiceOptions {
 }
 
 /**
- * Invoice: satu order bisa punya beberapa invoice ke pihak berbeda.
+ * Invoice: satu order hanya punya SATU invoice aktif (tidak Batal), selalu ke customer order
+ * dengan nominal penuh (keputusan PO 14 Des 2026). Terbit ulang = batalkan yang lama dulu.
  * Nomor invoice diinput manual (unik, tanpa beda huruf besar/kecil).
  * PPN, PPh 23 dan total dihitung server (invoice-math.ts); status order mengikuti invoice-nya.
  */
@@ -118,6 +119,26 @@ export class InvoicesService {
       });
     }
     return quote;
+  }
+
+  /**
+   * Tolak invoice kedua untuk order yang masih punya invoice aktif (tidak Batal).
+   * Dipanggil sekali di awal (pesan cepat) dan sekali lagi di dalam transaksi yang mengunci order.
+   */
+  private async assertNoActiveInvoice(
+    client: Pick<Prisma.TransactionClient, 'invoice'>,
+    order: Order,
+  ) {
+    const active = await client.invoice.findFirst({
+      where: { orderId: order.id, status: { not: 'Batal' } },
+      select: { invoiceNo: true, status: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (active) {
+      throw new ConflictException(
+        `Order ${order.orderNo} sudah punya invoice ${active.invoiceNo} (${active.status}). Satu order hanya boleh punya satu invoice aktif; batalkan invoice itu dulu bila ingin menerbitkan ulang.`,
+      );
+    }
   }
 
   // ---------- Baca ----------
@@ -175,6 +196,7 @@ export class InvoicesService {
         `Order ${orderNo} berstatus "${order.status}" sehingga belum/tidak dapat ditagihkan. Status yang diizinkan: ${allowed.join(', ')}.`,
       );
     }
+    await this.assertNoActiveInvoice(this.prisma, order);
     const payload = await validateFlexible(InvoiceCreateCoreDto, body);
     // Invoice langsung berstatus "Terkirim", jadi dokumen resminya wajib ada (keputusan PO 2 Des 2026)
     if (
@@ -209,7 +231,7 @@ export class InvoicesService {
       throw validationException([
         {
           field: 'subtotal',
-          message: `Subtotal (${rp(finite(payload.subtotal) ?? 0)}) tidak sama dengan jumlah rincian item (${rp(totals.subtotal)}). Untuk nominal yang dibagi ke beberapa pihak, kirim subtotal saja tanpa items, atau sesuaikan qty/harga item.`,
+          message: `Subtotal (${rp(finite(payload.subtotal) ?? 0)}) tidak sama dengan jumlah rincian item (${rp(totals.subtotal)}). Sesuaikan qty/harga item, atau kirim subtotal saja tanpa items.`,
         },
       ]);
     }
@@ -254,46 +276,51 @@ export class InvoicesService {
 
     let created: InvoiceWithRelations;
     try {
-      created = await this.prisma.invoice.create({
-        data: {
-          invoiceNo,
-          invoiceNoKey: invoiceNoKey(invoiceNo),
-          orderId: order.id,
-          billTo:
-            typeof payload.billTo === 'string' && payload.billTo.trim()
-              ? payload.billTo.trim()
-              : order.customer,
-          status: 'Terkirim',
-          invoiceDate: parseDateOnly(payload.invoiceDate) as Date,
-          dueDate: parseDateOnly(payload.dueDate),
-          subtotal: totals.subtotal,
-          discount: totals.discount,
-          ppnRate: totals.ppnRate,
-          ppnAmount: totals.ppnAmount,
-          includePph23: payload.includePph23 === true,
-          pph23Amount: totals.pph23Amount,
-          totalJasa: totals.totalJasa,
-          pnbpAmount: totals.pnbpAmount,
-          grandTotal: totals.grandTotal,
-          sentDate: parseDateOnly(this.today()),
-          data: extra as Prisma.InputJsonValue,
-          createdById: user.id,
-          items: {
-            create: lines.map((l, position) => ({
-              position,
-              itemCode: 'itemCode' in l ? l.itemCode : undefined,
-              description: l.description,
-              qty: l.qty,
-              unit: 'unit' in l ? l.unit : undefined,
-              unitPrice: l.unitPrice,
-              amount: l.amount,
-            })),
+      created = await this.prisma.$transaction(async (tx) => {
+        // Kunci per order sampai transaksi selesai: dua permintaan bersamaan tidak bisa sama-sama lolos cek
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${order.id}))`;
+        await this.assertNoActiveInvoice(tx, order);
+        return tx.invoice.create({
+          data: {
+            invoiceNo,
+            invoiceNoKey: invoiceNoKey(invoiceNo),
+            orderId: order.id,
+            billTo:
+              typeof payload.billTo === 'string' && payload.billTo.trim()
+                ? payload.billTo.trim()
+                : order.customer,
+            status: 'Terkirim',
+            invoiceDate: parseDateOnly(payload.invoiceDate) as Date,
+            dueDate: parseDateOnly(payload.dueDate),
+            subtotal: totals.subtotal,
+            discount: totals.discount,
+            ppnRate: totals.ppnRate,
+            ppnAmount: totals.ppnAmount,
+            includePph23: payload.includePph23 === true,
+            pph23Amount: totals.pph23Amount,
+            totalJasa: totals.totalJasa,
+            pnbpAmount: totals.pnbpAmount,
+            grandTotal: totals.grandTotal,
+            sentDate: parseDateOnly(this.today()),
+            data: extra as Prisma.InputJsonValue,
+            createdById: user.id,
+            items: {
+              create: lines.map((l, position) => ({
+                position,
+                itemCode: 'itemCode' in l ? l.itemCode : undefined,
+                description: l.description,
+                qty: l.qty,
+                unit: 'unit' in l ? l.unit : undefined,
+                unitPrice: l.unitPrice,
+                amount: l.amount,
+              })),
+            },
           },
-        },
-        include: {
-          items: { orderBy: { position: 'asc' } },
-          order: { select: { orderNo: true } },
-        },
+          include: {
+            items: { orderBy: { position: 'asc' } },
+            order: { select: { orderNo: true } },
+          },
+        });
       });
     } catch (err) {
       if (

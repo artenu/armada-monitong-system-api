@@ -1,6 +1,7 @@
 import { Get, type INestApplication } from '@nestjs/common';
 import type { OpenAPIObject } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
+import { AnalyticsController } from '../analytics/analytics.controller.js';
 import { AuthController } from '../auth/auth.controller.js';
 import { FilesController } from '../files/files.controller.js';
 import { HealthController } from '../health/health.controller.js';
@@ -58,6 +59,7 @@ describe('dokumen API (Swagger)', () => {
         InvoicesController,
         PnbpController,
         UsersController,
+        AnalyticsController,
       ],
     })
       .useMocker(() => ({}))

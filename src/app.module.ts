@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { ThrottlerModule } from '@nestjs/throttler';
+import { AnalyticsModule } from './analytics/analytics.module.js';
 import { AuditModule } from './audit/audit.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { ACCOUNT_THROTTLER, THROTTLE_TTL_MS } from './auth/throttle.js';
@@ -32,6 +33,7 @@ import { UsersModule } from './users/users.module.js';
     OrdersModule,
     MasterModule,
     FilesModule,
+    AnalyticsModule,
   ],
   controllers: [HealthController],
 })
