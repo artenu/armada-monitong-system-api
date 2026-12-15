@@ -15,12 +15,12 @@ export class AnalyticsController {
   constructor(private readonly analytics: AnalyticsService) {}
 
   /**
-   * Rekap pendapatan bulanan/tahunan dan performa per customer, layanan, dan lokasi
+   * Rekap nilai jasa job selesai per bulan/tahun, customer, layanan, dan lokasi
    *
-   * @remarks Pendapatan = DPP invoice (subtotal - diskon), tanpa PPN, PPh 23, dan PNBP
-   * reimbursement. "Ditagih" menurut tanggal invoice, "Diterima" menurut tanggal pembayaran
-   * invoice Lunas. Invoice Batal dan order yang dihapus tidak dihitung. Lokasi = lokasi kegiatan
-   * order (POL bila kosong).
+   * @remarks Berbasis job Operasional: job masuk begitu selesai (Siap Ditagihkan s.d. Lunas), di bulan
+   * Tanggal Selesai Aktual, walau belum punya invoice. Nilai = Rincian Tagihan Jasa (tarif kontrak,
+   * atau nominal jasa invoice bila sudah terbit), tanpa PPN, PPh 23, dan PNBP. Lokasi = lokasi
+   * kegiatan order (POL bila kosong).
    */
   @ApiData(RevenueAnalyticsDto, 422)
   @Get('revenue')

@@ -4,21 +4,22 @@ class RevenueTotalsDto {
   @ApiProperty({
     type: Number,
     example: 433133050,
-    description: 'Ditagih (DPP), menurut tanggal invoice',
+    description:
+      'Nilai jasa job selesai, menurut Tanggal Selesai Aktual (tanpa PPN, PPh 23, PNBP)',
   })
   billed!: number;
 
   @ApiProperty({
     type: Number,
     example: 433133050,
-    description: 'Sudah dibayar (DPP), menurut tanggal pembayaran',
+    description: 'Bagian nilai jasa yang invoicenya sudah Lunas',
   })
   collected!: number;
 
   @ApiProperty({
     type: Number,
     example: 0,
-    description: 'Bagian ditagih yang invoicenya belum Lunas',
+    description: 'Nilai jasa yang belum Lunas, termasuk job yang belum ditagih',
   })
   outstanding!: number;
 
@@ -33,7 +34,7 @@ export class RevenueSummaryDto extends RevenueTotalsDto {
   @ApiProperty({
     type: Number,
     example: 380000000,
-    description: 'Ditagih pada periode yang sama tahun lalu',
+    description: 'Nilai jasa pada periode yang sama tahun lalu',
   })
   previousBilled!: number;
 
@@ -45,8 +46,20 @@ export class RevenueSummaryDto extends RevenueTotalsDto {
   })
   growthPct!: number | null;
 
-  @ApiProperty({ type: Number, example: 144377683.33 })
-  averagePerInvoice!: number;
+  @ApiProperty({
+    type: Number,
+    example: 1,
+    description: 'Job selesai yang belum punya invoice',
+  })
+  uninvoicedOrderCount!: number;
+
+  @ApiProperty({
+    type: Number,
+    example: 0,
+    description:
+      'Job yang nilainya belum bisa dihitung (tarif kontrak / kurs USD belum ada), dihitung Rp 0',
+  })
+  unpricedOrderCount!: number;
 }
 
 export class RevenueMonthDto {
@@ -61,6 +74,9 @@ export class RevenueMonthDto {
 
   @ApiProperty({ type: Number, example: 3 })
   invoiceCount!: number;
+
+  @ApiProperty({ type: Number, example: 2 })
+  orderCount!: number;
 
   @ApiProperty({ type: Number, example: 0 })
   previousYearBilled!: number;
@@ -81,7 +97,7 @@ export class RevenueGroupDto extends RevenueTotalsDto {
   @ApiProperty({
     type: Number,
     example: 93.9,
-    description: 'Persen dari total ditagih periode ini',
+    description: 'Persen dari total nilai jasa periode ini',
   })
   sharePct!: number;
 }
@@ -99,7 +115,7 @@ export class RevenueAnalyticsDto {
   @ApiProperty({
     type: [Number],
     example: [2026],
-    description: 'Tahun yang punya invoice, untuk pilihan filter',
+    description: 'Tahun yang punya job selesai, untuk pilihan filter',
   })
   availableYears!: number[];
 

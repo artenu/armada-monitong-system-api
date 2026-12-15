@@ -299,8 +299,8 @@ export class BillingController {
    *
    * @remarks Satu order hanya satu invoice aktif (409 bila masih ada yang belum Batal). Wajib: `invoiceNo`,
    * `invoiceDate`, `invoiceDocUrl`, dan salah satu dari `items` (description, qty, unitPrice,
-   * itemCode, unit) atau `subtotal`. Opsional: `dueDate`, `billTo`, `discount`, `includePph23`,
-   * `includePnbp`. PPN, PPh 23, PNBP, dan total dihitung server.
+   * itemCode, unit) atau `subtotal`. Opsional: `dueDate`, `billTo`, `discount`,
+   * `includePnbp`. PPN, PNBP, dan total dihitung server.
    */
   @ApiData(InvoiceResponseDto, 401, 404, 409, 422)
   @Post(':id/invoices')

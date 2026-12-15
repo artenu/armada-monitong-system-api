@@ -6,7 +6,7 @@ import {
 } from './invoice-math.js';
 
 describe('invoice-math', () => {
-  it('sama persis dengan invoice asli 040/29062026/PTB/GSB (PBM ekspor)', () => {
+  it('DPP & PPN sama dengan invoice asli 040/29062026/PTB/GSB, tanpa PPh 23 (PBM ekspor)', () => {
     const t = calculateInvoice({
       items: [
         {
@@ -16,15 +16,13 @@ describe('invoice-math', () => {
           unitPrice: 0.75 * 17962,
         },
       ],
-      includePph23: true,
     });
     expect(t.subtotal.toNumber()).toBe(761139750);
     expect(t.ppnAmount.toNumber()).toBe(83725372); // 83.725.372,5 dibulatkan ke bawah
-    expect(t.pph23Amount.toNumber()).toBe(15222795);
-    expect(t.totalJasa.toNumber()).toBe(829642327);
+    expect(t.totalJasa.toNumber()).toBe(844865122);
   });
 
-  it('sama persis dengan invoice asli 025/29062026/ZMA/GSB (fender)', () => {
+  it('DPP & PPN sama dengan invoice asli 025/29062026/ZMA/GSB, tanpa PPh 23 (fender)', () => {
     const t = calculateInvoice({
       items: [
         {
@@ -34,19 +32,15 @@ describe('invoice-math', () => {
           unitPrice: 500,
         },
       ],
-      includePph23: true,
     });
     expect(
-      [t.subtotal, t.ppnAmount, t.pph23Amount, t.totalJasa].map((d) =>
-        d.toNumber(),
-      ),
-    ).toEqual([28250000, 3107500, 565000, 30792500]);
+      [t.subtotal, t.ppnAmount, t.totalJasa].map((d) => d.toNumber()),
+    ).toEqual([28250000, 3107500, 31357500]);
   });
 
   it('memakai subtotal bila tanpa baris item, PNBP masuk grand total', () => {
     const t = calculateInvoice({ subtotal: 1000000, pnbpAmount: 250000 });
     expect(t.ppnAmount.toNumber()).toBe(110000);
-    expect(t.pph23Amount.toNumber()).toBe(0);
     expect(t.totalJasa.toNumber()).toBe(1110000);
     expect(t.grandTotal.toNumber()).toBe(1360000);
   });
@@ -55,11 +49,9 @@ describe('invoice-math', () => {
     const t = calculateInvoice({
       subtotal: 1000000,
       discount: 100000,
-      includePph23: true,
     });
     expect(t.ppnAmount.toNumber()).toBe(99000);
-    expect(t.pph23Amount.toNumber()).toBe(18000);
-    expect(t.totalJasa.toNumber()).toBe(981000);
+    expect(t.totalJasa.toNumber()).toBe(999000);
   });
 
   it('kunci nomor invoice tidak membedakan huruf & spasi', () => {

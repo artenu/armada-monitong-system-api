@@ -460,10 +460,10 @@ check(
   JSON.stringify(invoice.json),
 );
 check(
-  'PPN, PPh 23, PNBP & total dihitung server (PNBP browser 1.000.000 diabaikan)',
+  'PPN, PNBP & total dihitung server (PNBP & PPh 23 browser diabaikan)',
   invoice.json?.data?.ppnAmount === 83725372 &&
-    invoice.json.data.pph23Amount === 15222795 &&
-    invoice.json.data.totalInvoice === 829642327 + PNBP_ORDER &&
+    invoice.json.data.pph23Amount === 0 &&
+    invoice.json.data.totalInvoice === 844865122 + PNBP_ORDER &&
     invoice.json.data.totalPnbpReimbursement === PNBP_ORDER &&
     invoice.json.data.pnbpBarangAmount === 5215350 &&
     invoice.json.data.invoices?.length === 1,
@@ -586,9 +586,9 @@ const invPtb = await call('POST', `/billing/orders/${moId}/invoices`, {
   },
 });
 check(
-  'invoice ke PTB: total sama dengan invoice asli (829.642.327)',
+  'invoice ke PTB: total DPP + PPN tanpa PPh 23 (844.865.122)',
   invPtb.status === 201 &&
-    invPtb.json.data.totalJasa === 829642327 &&
+    invPtb.json.data.totalJasa === 844865122 &&
     invPtb.json.data.items.length === 1 &&
     invPtb.json.data.noDebitNote === 'DN-UJI',
   JSON.stringify(invPtb.json),
@@ -680,8 +680,8 @@ const invZma = await call('POST', `/billing/orders/${moId}/invoices`, {
   },
 });
 check(
-  'invoice ke ZADIN: total 30.792.500',
-  invZma.json?.data?.totalJasa === 30792500,
+  'invoice ke ZADIN: total 31.357.500',
+  invZma.json?.data?.totalJasa === 31357500,
 );
 let moOrder = (await call('GET', `/orders/${moId}`, { token: acc.token })).json
   .data;
@@ -689,7 +689,7 @@ check(
   'order punya 2 invoice, status Terkirim, total gabungan',
   moOrder.status === 'Terkirim' &&
     moOrder.invoices?.length === 2 &&
-    moOrder.totalInvoice === 829642327 + 30792500,
+    moOrder.totalInvoice === 844865122 + 31357500,
   JSON.stringify({
     s: moOrder.status,
     n: moOrder.invoices?.length,

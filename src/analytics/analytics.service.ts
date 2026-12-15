@@ -1,19 +1,19 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { toBusinessDate } from '../common/dates.js';
-import { Prisma } from '../generated/prisma/client.js';
+import type { Prisma } from '../generated/prisma/client.js';
+import { jobServiceFee, type ContractRateData } from '../orders/job-fee.js';
+import { actualCompleteDateOf } from '../orders/operation-dates.js';
 import { BILLING_STAGE_STATUSES } from '../orders/order-workflow.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   computeRevenueAnalytics,
   orderLocation,
-  type RevenueInvoice,
+  type RevenueJob,
 } from './revenue-analytics.js';
 import type { RevenueQueryDto } from './dto/revenue-query.dto.js';
 
-const dateOnly = (d: Date) => d.toISOString().slice(0, 10);
-const yearStart = (year: number) => new Date(Date.UTC(year, 0, 1));
-const yearEnd = (year: number) => new Date(Date.UTC(year, 11, 31));
+const PAID_STATUS = 'Lunas';
 
 /**
  * Hanya job yang sudah selesai di Operasional (status tahap Finance: Siap Ditagihkan s.d. Lunas).
@@ -32,58 +32,79 @@ export class AnalyticsService {
   ) {}
 
   async revenue(query: RevenueQueryDto) {
-    const today = toBusinessDate(
-      new Date(),
-      this.config.getOrThrow<string>('APP_TIMEZONE'),
-    );
-    const year = query.year ?? Number(today.slice(0, 4));
+    const timezone = this.config.getOrThrow<string>('APP_TIMEZONE');
+    const year =
+      query.year ?? Number(toBusinessDate(new Date(), timezone).slice(0, 4));
 
-    // Tahun ini + tahun lalu (pembanding), dan pembayaran tahun ini atas invoice yang lebih lama
-    const rows = await this.prisma.invoice.findMany({
-      where: {
-        status: { not: 'Batal' },
-        order: COMPLETED_ORDER,
-        OR: [
-          { invoiceDate: { gte: yearStart(year - 1), lte: yearEnd(year) } },
-          { paymentDate: { gte: yearStart(year), lte: yearEnd(year) } },
-        ],
-      },
-      select: {
-        status: true,
-        invoiceDate: true,
-        paymentDate: true,
-        subtotal: true,
-        discount: true,
-        order: {
-          select: { orderNo: true, customer: true, service: true, data: true },
+    const [orders, rates] = await Promise.all([
+      this.prisma.order.findMany({
+        where: COMPLETED_ORDER,
+        select: {
+          orderNo: true,
+          customer: true,
+          service: true,
+          data: true,
+          updatedAt: true,
+          invoices: {
+            where: { status: { not: 'Batal' } },
+            orderBy: { invoiceDate: 'asc' },
+            select: {
+              status: true,
+              invoiceDate: true,
+              subtotal: true,
+              discount: true,
+            },
+          },
         },
-      },
-    });
-
-    const invoices: RevenueInvoice[] = rows.map((r) => ({
-      orderNo: r.order.orderNo,
+      }),
+      this.prisma.contractRate.findMany({
+        where: { status: 'Aktif' },
+        orderBy: { position: 'asc' },
+      }),
+    ]);
+    const contracts = rates.map((r): ContractRateData => ({
+      ...(r.data as Record<string, unknown>),
+      customerName: r.customerName,
+      service: r.service,
+      location: r.location,
       status: r.status,
-      invoiceDate: dateOnly(r.invoiceDate),
-      paymentDate: r.paymentDate ? dateOnly(r.paymentDate) : undefined,
-      revenue: r.subtotal.sub(r.discount).toNumber(),
-      customer: r.order.customer,
-      service: r.order.service,
-      location: orderLocation((r.order.data ?? {}) as Record<string, unknown>),
     }));
 
-    const years = await this.prisma.$queryRaw<{ year: number }[]>`
-      SELECT DISTINCT EXTRACT(YEAR FROM i.invoice_date)::int AS year
-      FROM invoices i JOIN orders o ON o.id = i.order_id
-      WHERE i.status <> 'Batal' AND o.deleted_at IS NULL
-        AND o.status IN (${Prisma.join([...BILLING_STAGE_STATUSES])})`;
-    const availableYears = [
-      ...new Set([...years.map((y) => Number(y.year)), year]),
-    ].sort((a, b) => b - a);
-
-    const result = computeRevenueAnalytics(invoices, {
-      year,
-      month: query.month,
+    const jobs = orders.map((order): RevenueJob => {
+      const data = (order.data ?? {}) as Record<string, unknown>;
+      const { invoices } = order;
+      const sumOf = (list: typeof invoices) =>
+        list.reduce((sum, i) => sum + i.subtotal.sub(i.discount).toNumber(), 0);
+      // Nominal jasa yang sudah diterbitkan dipakai apa adanya; perubahan tarif tidak mengubahnya
+      const fee =
+        invoices.length > 0
+          ? { amount: sumOf(invoices), priced: true }
+          : jobServiceFee({ ...order, data }, contracts);
+      return {
+        orderNo: order.orderNo,
+        // Data lama tanpa tanggal selesai: tanggal invoice, lalu perubahan terakhir
+        completedDate:
+          actualCompleteDateOf(data) ??
+          invoices[0]?.invoiceDate.toISOString().slice(0, 10) ??
+          toBusinessDate(order.updatedAt, timezone),
+        revenue: fee.amount,
+        collected: sumOf(invoices.filter((i) => i.status === PAID_STATUS)),
+        invoiceCount: invoices.length,
+        // Belum ditagih dan nilainya 0 = tarif kontrak atau kurs USD belum ada
+        priced: invoices.length > 0 || (fee.priced && fee.amount > 0),
+        customer: order.customer,
+        service: order.service,
+        location: orderLocation(data),
+      };
     });
+
+    const availableYears = [
+      ...new Set([
+        ...jobs.map((j) => Number(j.completedDate.slice(0, 4))),
+        year,
+      ]),
+    ].sort((a, b) => b - a);
+    const result = computeRevenueAnalytics(jobs, { year, month: query.month });
     return { ...result, availableYears };
   }
 }
