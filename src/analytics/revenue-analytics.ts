@@ -1,22 +1,26 @@
 import { serviceKind, type ServiceKind } from '../orders/required-docs.js';
 
 /**
- * Rekap pendapatan untuk halaman Analitik. Pendapatan = DPP invoice (subtotal - diskon): nilai jasa
- * sebelum PPN & PPh 23, tanpa PNBP reimbursement (uang titipan, bukan pendapatan perusahaan).
+ * Rekap halaman Analitik, berbasis JOB OPERASIONAL (keputusan user 15 Des 2026): job masuk begitu
+ * selesai di Operasional, di bulan Tanggal Selesai Aktual, tanpa menunggu invoice.
  *
- * - Ditagih (`billed`): invoice yang tidak dibatalkan, menurut tanggal invoice.
- * - Diterima (`collected`): invoice Lunas, menurut tanggal pembayaran.
- * - Belum lunas (`outstanding`): bagian dari `billed` yang invoicenya belum Lunas.
+ * Nilai = "Rincian Tagihan Jasa" job: tanpa PPN, PPh 23, dan PNBP.
+ * - `billed`: total nilai jasa job selesai (nama field dipertahankan untuk frontend lama).
+ * - `collected`: bagian `billed` yang invoicenya sudah Lunas.
+ * - `outstanding`: sisanya, termasuk job yang belum ditagih.
  */
-export interface RevenueInvoice {
+export interface RevenueJob {
   orderNo: string;
-  status: string;
-  /** YYYY-MM-DD */
-  invoiceDate: string;
-  /** YYYY-MM-DD, hanya invoice Lunas */
-  paymentDate?: string;
-  /** DPP dalam rupiah */
+  /** Tanggal Selesai Aktual, YYYY-MM-DD */
+  completedDate: string;
+  /** Nilai jasa dalam rupiah */
   revenue: number;
+  /** Bagian `revenue` yang invoicenya sudah Lunas */
+  collected: number;
+  /** Jumlah invoice aktif; 0 = belum ditagih */
+  invoiceCount: number;
+  /** False bila belum ditagih dan tarif kontrak atau kurs USD belum ada */
+  priced: boolean;
   customer: string;
   service: string;
   location: string;
@@ -41,13 +45,14 @@ export interface RevenueMonth {
   billed: number;
   collected: number;
   invoiceCount: number;
+  orderCount: number;
   previousYearBilled: number;
 }
 
 export interface RevenueGroup extends RevenueTotals {
   key: string;
   label: string;
-  /** Persen dari total ditagih pada periode (0-100) */
+  /** Persen dari total nilai jasa pada periode (0-100) */
   sharePct: number;
 }
 
@@ -57,9 +62,12 @@ export interface RevenueAnalytics {
   currency: 'IDR';
   summary: RevenueTotals & {
     previousBilled: number;
-    /** Pertumbuhan ditagih dibanding periode yang sama tahun lalu; null bila tahun lalu 0 */
+    /** Pertumbuhan nilai jasa dibanding periode yang sama tahun lalu; null bila tahun lalu 0 */
     growthPct: number | null;
-    averagePerInvoice: number;
+    /** Job selesai yang belum punya invoice */
+    uninvoicedOrderCount: number;
+    /** Job yang nilainya belum bisa dihitung (tarif kontrak / kurs USD belum ada) */
+    unpricedOrderCount: number;
   };
   monthly: RevenueMonth[];
   byCustomer: RevenueGroup[];
@@ -77,9 +85,6 @@ export const SERVICE_LABELS: Record<ServiceKind, string> = {
 
 export const UNKNOWN_LOCATION = 'Lokasi belum diisi';
 
-const PAID_STATUS = 'Lunas';
-const CANCELLED_STATUS = 'Batal';
-
 const money = (n: number) => Math.round(n * 100) / 100;
 const pct = (part: number, whole: number) =>
   whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0;
@@ -94,19 +99,16 @@ export const orderLocation = (data: Record<string, unknown>): string =>
 const yearOf = (date: string) => Number(date.slice(0, 4));
 const monthOf = (date: string) => Number(date.slice(5, 7));
 
-const inPeriod = (date: string | undefined, { year, month }: RevenuePeriod) =>
-  !!date &&
-  yearOf(date) === year &&
-  (month === undefined || monthOf(date) === month);
+const inPeriod = (date: string, { year, month }: RevenuePeriod) =>
+  yearOf(date) === year && (month === undefined || monthOf(date) === month);
 
 interface Bucket {
   key: string;
   label: string;
   billed: number;
   collected: number;
-  outstanding: number;
   invoiceCount: number;
-  orders: Set<string>;
+  orderCount: number;
 }
 
 const emptyBucket = (key: string, label: string): Bucket => ({
@@ -114,32 +116,23 @@ const emptyBucket = (key: string, label: string): Bucket => ({
   label,
   billed: 0,
   collected: 0,
-  outstanding: 0,
   invoiceCount: 0,
-  orders: new Set(),
+  orderCount: 0,
 });
 
-/** Jumlahkan invoice ke bucket: ditagih dari `billed`, diterima dari `paid` */
-const fill = (
-  bucket: Bucket,
-  inv: RevenueInvoice,
-  { billed, paid }: { billed: boolean; paid: boolean },
-) => {
-  if (billed) {
-    bucket.billed += inv.revenue;
-    bucket.invoiceCount += 1;
-    bucket.orders.add(inv.orderNo);
-    if (inv.status !== PAID_STATUS) bucket.outstanding += inv.revenue;
-  }
-  if (paid) bucket.collected += inv.revenue;
+const fill = (bucket: Bucket, job: RevenueJob) => {
+  bucket.billed += job.revenue;
+  bucket.collected += job.collected;
+  bucket.invoiceCount += job.invoiceCount;
+  bucket.orderCount += 1;
 };
 
 const totalsOf = (b: Bucket): RevenueTotals => ({
   billed: money(b.billed),
   collected: money(b.collected),
-  outstanding: money(b.outstanding),
+  outstanding: money(b.billed - b.collected),
   invoiceCount: b.invoiceCount,
-  orderCount: b.orders.size,
+  orderCount: b.orderCount,
 });
 
 /** Kelompok sama tanpa beda huruf besar/kecil & spasi; label = penulisan pertama */
@@ -147,14 +140,15 @@ const groupKey = (label: string) =>
   label.replace(/\s+/g, ' ').trim().toLowerCase();
 
 export const computeRevenueAnalytics = (
-  invoices: readonly RevenueInvoice[],
+  jobs: readonly RevenueJob[],
   period: RevenuePeriod,
 ): RevenueAnalytics => {
-  const active = invoices.filter((i) => i.status !== CANCELLED_STATUS);
   const previous: RevenuePeriod = { ...period, year: period.year - 1 };
 
   const total = emptyBucket('total', 'Total');
   let previousBilled = 0;
+  let uninvoicedOrderCount = 0;
+  let unpricedOrderCount = 0;
   const months = Array.from({ length: 12 }, (_, i) => ({
     ...emptyBucket(String(i + 1), ''),
     previousYearBilled: 0,
@@ -173,41 +167,25 @@ export const computeRevenueAnalytics = (
     return bucket;
   };
 
-  for (const inv of active) {
-    const paidDate = inv.status === PAID_STATUS ? inv.paymentDate : undefined;
+  for (const job of jobs) {
+    const year = yearOf(job.completedDate);
+    const month = months[monthOf(job.completedDate) - 1];
 
     // Grafik bulanan selalu setahun penuh
-    if (yearOf(inv.invoiceDate) === period.year) {
-      fill(months[monthOf(inv.invoiceDate) - 1], inv, {
-        billed: true,
-        paid: false,
-      });
-    }
-    if (yearOf(inv.invoiceDate) === period.year - 1) {
-      months[monthOf(inv.invoiceDate) - 1].previousYearBilled += inv.revenue;
-    }
-    if (paidDate && yearOf(paidDate) === period.year) {
-      months[monthOf(paidDate) - 1].collected += inv.revenue;
-    }
+    if (year === period.year) fill(month, job);
+    if (year === previous.year) month.previousYearBilled += job.revenue;
+    if (inPeriod(job.completedDate, previous)) previousBilled += job.revenue;
+    if (!inPeriod(job.completedDate, period)) continue;
 
-    if (inPeriod(inv.invoiceDate, previous)) previousBilled += inv.revenue;
+    fill(total, job);
+    if (job.invoiceCount === 0) uninvoicedOrderCount += 1;
+    if (!job.priced) unpricedOrderCount += 1;
 
-    const flags = {
-      billed: inPeriod(inv.invoiceDate, period),
-      paid: inPeriod(paidDate, period),
-    };
-    if (!flags.billed && !flags.paid) continue;
-    fill(total, inv, flags);
-
-    const kind = serviceKind(inv.service);
-    const customer = inv.customer.trim() || 'Tanpa nama customer';
-    fill(bucketIn(groups.customer, groupKey(customer), customer), inv, flags);
-    fill(bucketIn(groups.service, kind, SERVICE_LABELS[kind]), inv, flags);
-    fill(
-      bucketIn(groups.location, groupKey(inv.location), inv.location),
-      inv,
-      flags,
-    );
+    const kind = serviceKind(job.service);
+    const customer = job.customer.trim() || 'Tanpa nama customer';
+    fill(bucketIn(groups.customer, groupKey(customer), customer), job);
+    fill(bucketIn(groups.service, kind, SERVICE_LABELS[kind]), job);
+    fill(bucketIn(groups.location, groupKey(job.location), job.location), job);
   }
 
   const ranked = (map: Map<string, Bucket>): RevenueGroup[] =>
@@ -221,17 +199,16 @@ export const computeRevenueAnalytics = (
       .sort(
         (a, b) =>
           b.billed - a.billed ||
-          b.collected - a.collected ||
+          b.orderCount - a.orderCount ||
           a.label.localeCompare(b.label, 'id'),
       );
 
-  const totals = totalsOf(total);
   return {
     year: period.year,
     month: period.month ?? null,
     currency: 'IDR',
     summary: {
-      ...totals,
+      ...totalsOf(total),
       previousBilled: money(previousBilled),
       growthPct:
         previousBilled > 0
@@ -239,14 +216,15 @@ export const computeRevenueAnalytics = (
               ((total.billed - previousBilled) / previousBilled) * 1000,
             ) / 10
           : null,
-      averagePerInvoice:
-        totals.invoiceCount > 0 ? money(total.billed / totals.invoiceCount) : 0,
+      uninvoicedOrderCount,
+      unpricedOrderCount,
     },
     monthly: months.map((m, i) => ({
       month: i + 1,
       billed: money(m.billed),
       collected: money(m.collected),
       invoiceCount: m.invoiceCount,
+      orderCount: m.orderCount,
       previousYearBilled: money(m.previousYearBilled),
     })),
     byCustomer: ranked(groups.customer),

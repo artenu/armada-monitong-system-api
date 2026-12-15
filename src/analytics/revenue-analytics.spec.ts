@@ -2,18 +2,20 @@ import { describe, expect, it } from 'vitest';
 import {
   computeRevenueAnalytics,
   orderLocation,
-  type RevenueInvoice,
+  type RevenueJob,
   UNKNOWN_LOCATION,
 } from './revenue-analytics.js';
 
 const PBM = 'LAYANAN PBM';
 const RKBM = 'LAYANAN RKBM MUAT/BONGKAR/MUAT & BONGKAR';
 
-const inv = (over: Partial<RevenueInvoice>): RevenueInvoice => ({
+const job = (over: Partial<RevenueJob>): RevenueJob => ({
   orderNo: 'JOB-2026-001',
-  status: 'Terkirim',
-  invoiceDate: '2026-03-10',
+  completedDate: '2026-03-10',
   revenue: 1_000_000,
+  collected: 0,
+  invoiceCount: 1,
+  priced: true,
   customer: 'PT A',
   service: PBM,
   location: 'Jetty CEP',
@@ -21,61 +23,45 @@ const inv = (over: Partial<RevenueInvoice>): RevenueInvoice => ({
 });
 
 describe('computeRevenueAnalytics', () => {
-  it('menjumlahkan ditagih, diterima, dan belum lunas per bulan & setahun', () => {
+  it('menjumlahkan nilai jasa per bulan selesai, termasuk job yang belum ditagih', () => {
     const r = computeRevenueAnalytics(
       [
-        inv({ status: 'Lunas', paymentDate: '2026-04-02' }),
-        inv({
-          orderNo: 'JOB-2026-002',
-          invoiceDate: '2026-03-20',
-          revenue: 500_000,
-        }),
-        inv({
-          orderNo: 'JOB-2026-002',
-          invoiceDate: '2026-05-01',
-          revenue: 250_000,
+        job({ collected: 1_000_000 }),
+        job({ completedDate: '2026-03-20', revenue: 500_000, invoiceCount: 0 }),
+        job({
+          completedDate: '2026-05-01',
+          revenue: 0,
+          invoiceCount: 0,
+          priced: false,
         }),
       ],
       { year: 2026 },
     );
     expect(r.summary).toMatchObject({
-      billed: 1_750_000,
+      billed: 1_500_000,
       collected: 1_000_000,
-      outstanding: 750_000,
-      invoiceCount: 3,
-      orderCount: 2,
-      averagePerInvoice: 583_333.33,
+      outstanding: 500_000,
+      invoiceCount: 1,
+      orderCount: 3,
+      uninvoicedOrderCount: 2,
+      unpricedOrderCount: 1,
     });
     expect(r.monthly).toHaveLength(12);
     expect(r.monthly[2]).toMatchObject({
       month: 3,
       billed: 1_500_000,
-      collected: 0,
-      invoiceCount: 2,
-    });
-    expect(r.monthly[3]).toMatchObject({
-      month: 4,
-      billed: 0,
       collected: 1_000_000,
+      orderCount: 2,
     });
-    expect(r.monthly[4].billed).toBe(250_000);
-  });
-
-  it('mengabaikan invoice Batal', () => {
-    const r = computeRevenueAnalytics(
-      [inv({}), inv({ status: 'Batal', revenue: 9_000_000 })],
-      { year: 2026 },
-    );
-    expect(r.summary.billed).toBe(1_000_000);
-    expect(r.summary.invoiceCount).toBe(1);
+    expect(r.monthly[4]).toMatchObject({ billed: 0, orderCount: 1 });
   });
 
   it('filter bulan: kartu & peringkat hanya bulan itu, grafik tetap setahun', () => {
     const r = computeRevenueAnalytics(
       [
-        inv({ invoiceDate: '2026-03-10' }),
-        inv({
-          invoiceDate: '2026-07-10',
+        job({}),
+        job({
+          completedDate: '2026-07-10',
           customer: 'PT B',
           revenue: 3_000_000,
         }),
@@ -88,37 +74,12 @@ describe('computeRevenueAnalytics', () => {
     expect(r.monthly[2].billed).toBe(1_000_000);
   });
 
-  it('pembayaran tahun ini atas invoice tahun lalu masuk "diterima", bukan "ditagih"', () => {
-    const r = computeRevenueAnalytics(
-      [
-        inv({
-          invoiceDate: '2025-12-20',
-          status: 'Lunas',
-          paymentDate: '2026-01-05',
-        }),
-      ],
-      { year: 2026 },
-    );
-    expect(r.summary).toMatchObject({
-      billed: 0,
-      collected: 1_000_000,
-      invoiceCount: 0,
-    });
-    expect(r.monthly[0].collected).toBe(1_000_000);
-    expect(r.byCustomer[0]).toMatchObject({
-      label: 'PT A',
-      billed: 0,
-      collected: 1_000_000,
-      sharePct: 0,
-    });
-  });
-
   it('membandingkan dengan periode yang sama tahun lalu', () => {
     const r = computeRevenueAnalytics(
       [
-        inv({ invoiceDate: '2025-03-01', revenue: 800_000 }),
-        inv({ invoiceDate: '2025-08-01', revenue: 5_000_000 }),
-        inv({ invoiceDate: '2026-03-01', revenue: 1_000_000 }),
+        job({ completedDate: '2025-03-01', revenue: 800_000 }),
+        job({ completedDate: '2025-08-01', revenue: 5_000_000 }),
+        job({ completedDate: '2026-03-01' }),
       ],
       { year: 2026, month: 3 },
     );
@@ -127,16 +88,16 @@ describe('computeRevenueAnalytics', () => {
     expect(r.monthly[2].previousYearBilled).toBe(800_000);
     expect(r.monthly[7].previousYearBilled).toBe(5_000_000);
     expect(
-      computeRevenueAnalytics([inv({})], { year: 2026 }).summary.growthPct,
+      computeRevenueAnalytics([job({})], { year: 2026 }).summary.growthPct,
     ).toBeNull();
   });
 
   it('mengelompokkan per customer, layanan, dan lokasi, urut dari terbesar', () => {
     const r = computeRevenueAnalytics(
       [
-        inv({ customer: 'PT A', revenue: 1_000_000 }),
-        inv({ customer: 'pt  a', revenue: 500_000, location: 'jetty cep' }),
-        inv({
+        job({}),
+        job({ customer: 'pt  a', revenue: 500_000, location: 'jetty cep' }),
+        job({
           customer: 'PT B',
           service: RKBM,
           revenue: 4_500_000,
@@ -163,7 +124,7 @@ describe('computeRevenueAnalytics', () => {
     const r = computeRevenueAnalytics([], { year: 2026 });
     expect(r.summary).toMatchObject({
       billed: 0,
-      averagePerInvoice: 0,
+      orderCount: 0,
       growthPct: null,
     });
     expect(r.byCustomer).toEqual([]);

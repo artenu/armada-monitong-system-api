@@ -18,7 +18,6 @@ export interface InvoiceMathInput {
   discount?: number;
   /** Persen PPN, default 11 */
   ppnRate?: number;
-  includePph23?: boolean;
   pnbpAmount?: number;
 }
 
@@ -37,21 +36,20 @@ export interface InvoiceTotals {
   discount: Decimal;
   ppnRate: Decimal;
   ppnAmount: Decimal;
-  pph23Amount: Decimal;
   totalJasa: Decimal;
   pnbpAmount: Decimal;
   grandTotal: Decimal;
 }
 
-const PPH23_RATE = new D(2);
 const rupiah = (v: Decimal) => v.toDecimalPlaces(2, D.ROUND_HALF_UP);
 /** Pajak dibulatkan ke bawah ke rupiah penuh, sesuai invoice GSB (83.725.372,5 -> 83.725.372) */
 const taxOf = (base: Decimal, percent: Decimal) =>
   base.mul(percent).div(100).toDecimalPlaces(0, D.ROUND_DOWN);
 
 /**
- * Hitung invoice. Contoh invoice asli 040/29062026/PTB/GSB:
- * 56.500 MT x Rp 13.471,5 = 761.139.750 -> PPN 83.725.372, PPh 23 15.222.795, total 829.642.327.
+ * Hitung invoice: total jasa = subtotal - diskon + PPN.
+ * PPh 23 tidak dihitung lagi (keputusan user 15 Des 2026); invoice lama tetap menyimpan potongannya.
+ * Contoh 56.500 MT x Rp 13.471,5 = 761.139.750 -> PPN 83.725.372, total 844.865.122.
  */
 export const calculateInvoice = (input: InvoiceMathInput): InvoiceTotals => {
   const lines: InvoiceLine[] = (input.items ?? []).map((item) => {
@@ -74,8 +72,7 @@ export const calculateInvoice = (input: InvoiceMathInput): InvoiceTotals => {
   const dpp = subtotal.sub(discount);
   const ppnRate = new D(input.ppnRate ?? 11);
   const ppnAmount = taxOf(dpp, ppnRate);
-  const pph23Amount = input.includePph23 ? taxOf(dpp, PPH23_RATE) : new D(0);
-  const totalJasa = dpp.add(ppnAmount).sub(pph23Amount);
+  const totalJasa = dpp.add(ppnAmount);
   const pnbpAmount = rupiah(new D(input.pnbpAmount ?? 0));
   return {
     lines,
@@ -83,7 +80,6 @@ export const calculateInvoice = (input: InvoiceMathInput): InvoiceTotals => {
     discount,
     ppnRate,
     ppnAmount,
-    pph23Amount,
     totalJasa,
     pnbpAmount,
     grandTotal: totalJasa.add(pnbpAmount),

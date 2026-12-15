@@ -201,6 +201,14 @@ export class OrderResponseDto implements OrderItemResponse {
   vesselCompleteDate?: string;
 
   @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      'Tanggal Selesai Aktual, diisi Operasional di Update Ops setelah dokumen wajib terbit',
+  })
+  actualCompleteDate?: string | null;
+
+  @ApiPropertyOptional({
     type: Number,
     nullable: true,
     description: 'Total realisasi (MT); null = RKBM selesai tanpa Final DSR',
