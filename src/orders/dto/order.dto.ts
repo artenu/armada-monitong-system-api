@@ -141,6 +141,14 @@ export class OperationalCoreDto {
   @IsString()
   position?: string;
 
+  /** Tanggal Selesai Aktual; baru boleh diisi setelah dokumen wajib terbit. "" = kosongkan */
+  @IsOptional()
+  @IsString()
+  @Matches(/^$|^\d{4}-\d{2}-\d{2}/, {
+    message: dateMessage('Tanggal Selesai Aktual'),
+  })
+  actualCompleteDate?: string;
+
   @IsOptional()
   @IsNumber({}, { message: 'Final DSR harus berupa angka' })
   @Min(0, { message: 'Final DSR tidak boleh negatif' })
@@ -228,10 +236,16 @@ export class InvoiceCoreDto {
 
 /** Konfirmasi Selesai Muat/Bongkar (struktur tetap) */
 export class CompleteOperationDto {
-  @ApiProperty({ example: '2026-11-25' })
+  @ApiPropertyOptional({
+    example: '2026-11-25',
+    deprecated: true,
+    description:
+      'Cadangan untuk frontend lama. Dipakai hanya bila `actualCompleteDate` (Tanggal Selesai Aktual di Update Ops) belum diisi.',
+  })
+  @IsOptional()
   @IsString()
   @Matches(DATE_PATTERN, { message: dateMessage('Tanggal selesai') })
-  completeDate!: string;
+  completeDate?: string;
 
   @ApiPropertyOptional({
     example: 7500,
@@ -310,10 +324,6 @@ export class InvoiceCreateCoreDto {
   @IsNumber({}, { message: 'Diskon harus berupa angka' })
   @Min(0, { message: 'Diskon tidak boleh negatif' })
   discount?: number;
-
-  @IsOptional()
-  @IsBoolean()
-  includePph23?: boolean;
 
   @IsOptional()
   @IsNumber({}, { message: 'PNBP harus berupa angka' })

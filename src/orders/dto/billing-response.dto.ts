@@ -71,15 +71,22 @@ export class InvoiceResponseDto implements InvoiceResponse {
   @ApiProperty({ type: Number })
   ppnAmount!: number;
 
-  @ApiProperty({ type: Boolean })
+  @ApiProperty({
+    type: Boolean,
+    description: 'Hanya true pada invoice sebelum 15 Des 2026',
+  })
   includePph23!: boolean;
 
-  @ApiProperty({ type: Number })
+  @ApiProperty({
+    type: Number,
+    description:
+      'Potongan pada invoice sebelum 15 Des 2026; invoice baru selalu 0',
+  })
   pph23Amount!: number;
 
   @ApiProperty({
     type: Number,
-    description: 'subtotal - diskon + PPN - PPh 23',
+    description: 'subtotal - diskon + PPN (invoice lama: dikurangi PPh 23)',
   })
   totalJasa!: number;
 

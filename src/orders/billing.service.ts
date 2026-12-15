@@ -61,7 +61,6 @@ export class BillingService {
         billTo:
           typeof payload.billedTo === 'string' ? payload.billedTo : undefined,
         subtotal,
-        includePph23: payload.includePph23 === true,
         pnbpAmount,
       },
       user,
@@ -71,6 +70,7 @@ export class BillingService {
         orderChanges: {
           ...payload,
           subtotalJasa: undefined,
+          includePph23: undefined,
           totalPnbpReimbursement: pnbpAmount,
         },
       },

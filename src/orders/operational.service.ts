@@ -34,7 +34,12 @@ import {
   resolveCompleteStatus,
   resolveOperationalStatus,
 } from './order-workflow.js';
-import { assertNotBeforeCommenced } from './operation-dates.js';
+import {
+  actualCompleteDateOf,
+  assertNotBeforeCommenced,
+  requireCompletionDate,
+  resolveActualDateChange,
+} from './operation-dates.js';
 import { OrdersRepository } from './orders.repository.js';
 import { missingRequiredDocs, serviceKind } from './required-docs.js';
 
@@ -96,6 +101,8 @@ export class OperationalService {
       position,
       positionUpdatedAt: _positionTime,
       fleetPositions,
+      // Penanda job selesai: hanya diisi server. Ops mengisi actualCompleteDate
+      vesselCompleteDate: _serverOwned,
       ...changes
     } = omitKeys(payload, PROTECTED_ORDER_KEYS);
     const stored = (order.data ?? {}) as Record<string, unknown>;
@@ -120,7 +127,18 @@ export class OperationalService {
         ...changes,
       });
     }
-    const updated = await this.orders.update(order, changes, status);
+    const completionSync = resolveActualDateChange(
+      order.service,
+      stored,
+      changes,
+    );
+    const previousDate = actualCompleteDateOf(stored) ?? null;
+    const nextDate = completionSync.actualCompleteDate;
+    const updated = await this.orders.update(
+      order,
+      { ...changes, ...completionSync },
+      status,
+    );
     await this.audit.record(
       user,
       'order.operational_update',
@@ -129,6 +147,9 @@ export class OperationalService {
       {
         from: order.status,
         to: updated.status,
+        ...(nextDate !== undefined && nextDate !== previousDate
+          ? { completeDate: { from: previousDate, to: nextDate } }
+          : {}),
       },
     );
     return this.orders.toResponse(updated);
@@ -244,10 +265,12 @@ export class OperationalService {
     if (!isBillingStage(order.status)) {
       this.assertRequiredDocs(orderNo, order.service, stored);
     }
+    // Tanggal Selesai Aktual dari Update Ops; `completeDate` hanya cadangan untuk frontend lama
+    const completeDate = requireCompletionDate(stored, dto.completeDate);
     assertNotBeforeCommenced(
       order.service,
       stored.commencedDate,
-      dto.completeDate,
+      completeDate,
       'completeDate',
       'Tanggal selesai',
     );
@@ -260,10 +283,11 @@ export class OperationalService {
     const updated = await this.orders.update(
       order,
       {
-        vesselCompleteDate: dto.completeDate,
+        actualCompleteDate: completeDate,
+        vesselCompleteDate: completeDate,
         ...(dto.isBongkar
-          ? { dischargeEndDate: dto.completeDate }
-          : { loadingEndDate: dto.completeDate }),
+          ? { dischargeEndDate: completeDate }
+          : { loadingEndDate: completeDate }),
         // RKBM tanpa Final DSR: kosongkan, PNBP & tagihan memakai estimasi tonase
         finalDsr: fleet.finalDsr ?? null,
         ...(fleet.fleetPairs ? { fleetPairs: fleet.fleetPairs } : {}),
@@ -273,6 +297,7 @@ export class OperationalService {
     await this.audit.record(user, 'order.complete', 'order', orderNo, {
       from: order.status,
       to: updated.status,
+      completeDate,
       finalDsr: fleet.finalDsr ?? null,
       ...(dto.fleetPairs
         ? { fleetFinalDsr: dto.fleetPairs.map((p) => p.finalDsr ?? null) }

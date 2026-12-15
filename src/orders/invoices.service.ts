@@ -81,7 +81,7 @@ export interface CreateInvoiceOptions {
  * Invoice: satu order hanya punya SATU invoice aktif (tidak Batal), selalu ke customer order
  * dengan nominal penuh (keputusan PO 14 Des 2026). Terbit ulang = batalkan yang lama dulu.
  * Nomor invoice diinput manual (unik, tanpa beda huruf besar/kecil).
- * PPN, PPh 23 dan total dihitung server (invoice-math.ts); status order mengikuti invoice-nya.
+ * PPN dan total dihitung server (invoice-math.ts); status order mengikuti invoice-nya.
  */
 @Injectable()
 export class InvoicesService {
@@ -222,7 +222,6 @@ export class InvoicesService {
       items,
       subtotal: finite(payload.subtotal),
       discount: finite(payload.discount),
-      includePph23: payload.includePph23 === true,
       pnbpAmount: pnbp?.total ?? 0,
     });
     if (subtotalMismatch(totals, finite(payload.subtotal))) {
@@ -296,8 +295,6 @@ export class InvoicesService {
             discount: totals.discount,
             ppnRate: totals.ppnRate,
             ppnAmount: totals.ppnAmount,
-            includePph23: payload.includePph23 === true,
-            pph23Amount: totals.pph23Amount,
             totalJasa: totals.totalJasa,
             pnbpAmount: totals.pnbpAmount,
             grandTotal: totals.grandTotal,
