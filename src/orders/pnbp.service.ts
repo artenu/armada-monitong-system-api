@@ -61,21 +61,23 @@ export class PnbpService {
   async quoteForOrder(order: Order): Promise<OrderPnbpQuote> {
     const [quote, billed] = await Promise.all([
       this.quote(PnbpService.inputOf(order)),
-      this.prisma.invoice.findFirst({
+      // Bagian order ini di invoice aktif (invoice gabungan menagih PNBP beberapa order)
+      this.prisma.invoiceOrder.findFirst({
         where: {
           orderId: order.id,
-          status: { not: 'Batal' },
           pnbpAmount: { gt: 0 },
+          invoice: { status: { not: 'Batal' } },
         },
-        orderBy: { createdAt: 'asc' },
+        include: { invoice: { select: { id: true, invoiceNo: true } } },
+        orderBy: { invoice: { createdAt: 'asc' } },
       }),
     ]);
     return {
       ...quote,
       billedIn: billed
         ? {
-            invoiceId: billed.id,
-            invoiceNo: billed.invoiceNo,
+            invoiceId: billed.invoice.id,
+            invoiceNo: billed.invoice.invoiceNo,
             amount: billed.pnbpAmount.toNumber(),
           }
         : null,

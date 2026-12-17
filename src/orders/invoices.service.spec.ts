@@ -63,7 +63,10 @@ describe('InvoicesService.create: satu invoice aktif per order', () => {
     expect((error as ConflictException).message).toContain('INV-001');
     expect(outerFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { orderId: ORDER.id, status: { not: 'Batal' } },
+        where: {
+          orders: { some: { orderId: ORDER.id } },
+          status: { not: 'Batal' },
+        },
       }),
     );
     expect(transaction).not.toHaveBeenCalled();
