@@ -26,6 +26,27 @@ export class InvoiceItemResponseDto {
 
 type InvoiceResponse = ReturnType<InvoicesService['toResponse']>;
 
+/** Bagian satu order di sebuah invoice */
+export class InvoiceOrderShareDto {
+  @ApiProperty({ type: String, example: 'JOB-2026-010' })
+  orderNo!: string;
+
+  @ApiProperty({ type: Number, description: 'Nilai jasa, tanpa PPN & PNBP' })
+  jasaAmount!: number;
+
+  @ApiProperty({
+    type: Number,
+    description: 'Bagian PPN (sisa pembulatan di order terakhir)',
+  })
+  ppnAmount!: number;
+
+  @ApiProperty({ type: Number })
+  pnbpAmount!: number;
+
+  @ApiProperty({ type: Number, description: 'jasa + PPN + PNBP' })
+  grandTotal!: number;
+}
+
 /** Field tambahan dari form invoice ikut dikembalikan apa adanya */
 export class InvoiceResponseDto implements InvoiceResponse {
   @ApiProperty({ type: String, format: 'uuid' })
@@ -96,6 +117,18 @@ export class InvoiceResponseDto implements InvoiceResponse {
   @ApiProperty({ type: Number, description: 'totalJasa + PNBP' })
   grandTotal!: number;
 
+  @ApiProperty({
+    type: Boolean,
+    description: 'true = invoice gabungan beberapa order',
+  })
+  combined!: boolean;
+
+  @ApiProperty({
+    type: [InvoiceOrderShareDto],
+    description: 'Order yang ditagih invoice ini; order pertama = orderNo',
+  })
+  orders!: InvoiceOrderShareDto[];
+
   @ApiProperty({ type: String, format: 'date', nullable: true })
   sentDate!: string | null;
 
@@ -122,6 +155,93 @@ export class InvoiceResponseDto implements InvoiceResponse {
 
   @ApiPropertyOptional({ type: String })
   invoiceDocName?: string;
+}
+
+export class CombinableOrderDto {
+  @ApiProperty({ type: String, example: 'JOB-2026-010' })
+  orderNo!: string;
+
+  @ApiProperty({ type: String, example: 'Siap Ditagihkan' })
+  status!: string;
+
+  @ApiProperty({ type: String, example: 'PT AMP' })
+  customer!: string;
+
+  @ApiProperty({ type: String, nullable: true, example: 'MV. HABCO SIRIUS' })
+  vessel!: string | null;
+
+  @ApiProperty({ type: String })
+  service!: string;
+
+  @ApiProperty({ type: String, nullable: true, example: 'Muat' })
+  rkbmType!: string | null;
+
+  @ApiProperty({
+    type: String,
+    example:
+      'Jasa Pengurusan RKBM Muat TB. SVS STAR 3 / BG. SVS 302 (JOB-2026-010)',
+    description: 'Deskripsi baris di invoice gabungan',
+  })
+  description!: string;
+
+  @ApiProperty({
+    type: Number,
+    description: 'Final DSR, atau estimasi tonase bila kosong',
+  })
+  tonnage!: number;
+
+  @ApiProperty({
+    type: Number,
+    description: 'Nilai jasa dari tarif kontrak, tanpa PPN & PNBP',
+  })
+  jasaAmount!: number;
+
+  @ApiProperty({
+    type: Boolean,
+    description:
+      'false = tarif kontrak tidak ditemukan; order ini tidak bisa ditagih',
+  })
+  priced!: boolean;
+
+  @ApiProperty({
+    type: Number,
+    description: 'PNBP order ini dari Master Tarif PNBP',
+  })
+  pnbpAmount!: number;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'No. invoice yang sudah memuat PNBP order ini',
+  })
+  pnbpBilledIn!: string | null;
+
+  @ApiProperty({ type: String, format: 'date', nullable: true })
+  actualCompleteDate!: string | null;
+}
+
+export class CombinableOrdersDto {
+  @ApiProperty({ type: String, example: 'JOB-2026-010' })
+  orderNo!: string;
+
+  @ApiProperty({
+    type: Boolean,
+    description:
+      'true = ada minimal 2 order (termasuk order ini) yang bisa digabung',
+  })
+  eligible!: boolean;
+
+  @ApiPropertyOptional({
+    type: String,
+    description: 'Alasan bila tidak bisa digabung',
+  })
+  reason?: string;
+
+  @ApiProperty({
+    type: [CombinableOrderDto],
+    description: 'Order ini (urutan pertama) dan order lain yang bisa digabung',
+  })
+  orders!: CombinableOrderDto[];
 }
 
 export class InvoiceNumberUsageDto {

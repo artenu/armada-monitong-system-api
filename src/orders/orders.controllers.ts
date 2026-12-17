@@ -31,6 +31,7 @@ import { OperationalService } from './operational.service.js';
 import { OrdersService } from './orders.service.js';
 import { PnbpService } from './pnbp.service.js';
 import {
+  CombinableOrdersDto,
   InvoiceNumberCheckDto,
   InvoiceResponseDto,
   OrderPnbpResponseDto,
@@ -284,6 +285,19 @@ export class BillingController {
   }
 
   /**
+   * Order yang bisa digabung dengan order ini dalam satu invoice
+   *
+   * @remarks Hanya RKBM: customer, Mother Vessel, dan jenis RKBM
+   * sama, status Siap Ditagihkan, belum punya invoice aktif. Order ini selalu di urutan pertama.
+   * Nilai jasa dihitung dari tarif kontrak (sama dengan modal invoice), PNBP dari Master PNBP.
+   */
+  @ApiData(CombinableOrdersDto, 401, 404)
+  @Get(':id/combinable')
+  combinable(@Param('id') id: string) {
+    return this.invoices.combinableFor(id);
+  }
+
+  /**
    * Daftar invoice satu order
    *
    * @remarks Termasuk invoice yang dibatalkan.
@@ -388,6 +402,27 @@ export class InvoicesController {
     @Query('status') status?: string,
   ) {
     return this.invoices.list({ orderNo, status });
+  }
+
+  /**
+   * Terbitkan satu invoice untuk beberapa order (invoice gabungan)
+   *
+   * @remarks Keputusan Finance 17 Des 2026: order RKBM (bukan Kepabeanan) dengan customer, Mother
+   * Vessel, dan jenis RKBM sama boleh ditagih dalam satu invoice. Wajib: `orderNos`
+   * (minimal 2, order pertama = order utama), `invoiceNo`, `invoiceDate`, `invoiceDocUrl`.
+   * Opsional: `dueDate`, `billTo`, `includePnbp` (default true), `invoiceDocName`. Nilai jasa per
+   * order dihitung server dari tarif kontrak; PPN dari total (dibagi per order); PNBP dijumlahkan;
+   * tanpa PPh 23. Diterima, Lunas, dan Batal berlaku untuk semua order di invoice ini.
+   */
+  @ApiData(InvoiceResponseDto, 401, 404, 409, 422)
+  @Post('combined')
+  @ApiBody(FLEXIBLE_BODY)
+  @ResponseMessage('Invoice gabungan berhasil diterbitkan')
+  createCombined(
+    @Body() body: Record<string, unknown>,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.invoices.createCombined(body, user);
   }
 
   /**

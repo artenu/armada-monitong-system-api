@@ -45,14 +45,13 @@ export class AnalyticsService {
           service: true,
           data: true,
           updatedAt: true,
-          invoices: {
-            where: { status: { not: 'Batal' } },
-            orderBy: { invoiceDate: 'asc' },
+          // Bagian order ini di tiap invoice aktif (invoice gabungan menagih beberapa order)
+          invoiceLinks: {
+            where: { invoice: { status: { not: 'Batal' } } },
+            orderBy: { invoice: { invoiceDate: 'asc' } },
             select: {
-              status: true,
-              invoiceDate: true,
-              subtotal: true,
-              discount: true,
+              jasaAmount: true,
+              invoice: { select: { status: true, invoiceDate: true } },
             },
           },
         },
@@ -72,9 +71,13 @@ export class AnalyticsService {
 
     const jobs = orders.map((order): RevenueJob => {
       const data = (order.data ?? {}) as Record<string, unknown>;
-      const { invoices } = order;
+      const invoices = order.invoiceLinks.map((l) => ({
+        status: l.invoice.status,
+        invoiceDate: l.invoice.invoiceDate,
+        jasa: l.jasaAmount.toNumber(),
+      }));
       const sumOf = (list: typeof invoices) =>
-        list.reduce((sum, i) => sum + i.subtotal.sub(i.discount).toNumber(), 0);
+        list.reduce((sum, i) => sum + i.jasa, 0);
       // Nominal jasa yang sudah diterbitkan dipakai apa adanya; perubahan tarif tidak mengubahnya
       const fee =
         invoices.length > 0
