@@ -88,8 +88,10 @@ model Order {
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)
 
-  createdBy User?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
-  invoices  Invoice[]
+  createdBy    User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  /// Invoice yang order utamanya order ini (invoice.orderId). Untuk semua invoice order, pakai invoiceLinks.
+  invoices     Invoice[]
+  invoiceLinks InvoiceOrder[]
 
   @@index([status])
   @@index([customer])
@@ -183,6 +185,7 @@ model Invoice {
   /// Invoice yang dibatalkan diberi akhiran agar nomornya bisa dipakai lagi.
   invoiceNoKey String    @unique @map("invoice_no_key")
   orderId      String    @map("order_id") @db.Uuid
+  /// Order utama (order pertama). Semua order invoice ada di `orders` (invoice_orders).
   /// Pihak yang ditagih (Bill To)
   billTo       String    @map("bill_to")
   /// Terkirim | Diterima | Lunas | Batal
@@ -214,12 +217,37 @@ model Invoice {
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  order Order         @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  items InvoiceItem[]
+  order  Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  items  InvoiceItem[]
+  orders InvoiceOrder[]
 
   @@index([orderId])
   @@index([status])
   @@map("invoices")
+}
+
+/// Order yang ditagih dalam satu invoice beserta bagiannya. Invoice biasa = 1 baris;
+/// invoice gabungan RKBM/Kepabeanan (customer + mother vessel sama, keputusan Finance 17 Des 2026) = banyak baris.
+/// Jumlah semua baris = nilai invoice (PPN dibagi per baris, sisa pembulatan di baris terakhir).
+model InvoiceOrder {
+  invoiceId  String  @map("invoice_id") @db.Uuid
+  orderId    String  @map("order_id") @db.Uuid
+  position   Int
+  /// Nilai jasa order ini (sesudah diskon, tanpa PPN & PNBP); dasar Analitik
+  jasaAmount Decimal @map("jasa_amount") @db.Decimal(18, 2)
+  ppnAmount  Decimal @map("ppn_amount") @db.Decimal(18, 2)
+  pnbpAmount Decimal @default(0) @map("pnbp_amount") @db.Decimal(18, 2)
+  /// jasa + PPN + PNBP
+  grandTotal Decimal @map("grand_total") @db.Decimal(18, 2)
+  /// Rincian PNBP order ini (pnbpBarangAmount, pnbpDetail, ...)
+  data       Json    @default("{}")
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@id([invoiceId, orderId])
+  @@index([orderId])
+  @@map("invoice_orders")
 }
 
 model InvoiceItem {

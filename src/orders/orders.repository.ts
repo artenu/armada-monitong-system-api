@@ -43,7 +43,7 @@ export class OrdersRepository {
    */
   async auditTrail(order: Order) {
     const invoices = await this.prisma.invoice.findMany({
-      where: { orderId: order.id },
+      where: { orders: { some: { orderId: order.id } } },
       select: { id: true },
     });
     const rows = await this.prisma.auditLog.findMany({

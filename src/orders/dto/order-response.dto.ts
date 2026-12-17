@@ -84,9 +84,30 @@ export class OrderInvoiceSummaryDto {
 
   @ApiPropertyOptional({
     type: Number,
-    description: 'Tidak ada di ringkasan invoice lama',
+    description:
+      'PNBP order ini di invoice tersebut. Tidak ada di ringkasan invoice lama',
   })
   pnbpAmount?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description:
+      'Bagian order ini (jasa + PPN + PNBP). Invoice biasa = grandTotal; invoice gabungan = sebagian',
+  })
+  orderTotal?: number;
+
+  @ApiPropertyOptional({
+    type: Boolean,
+    description:
+      'Invoice gabungan beberapa order (RKBM/Kepabeanan, kapal sama)',
+  })
+  combined?: boolean;
+
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['JOB-2026-010', 'JOB-2026-011'],
+  })
+  orderNos?: string[];
 
   @ApiPropertyOptional({ type: String })
   invoiceDocUrl?: string;

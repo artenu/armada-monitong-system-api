@@ -12,10 +12,18 @@ import type { FieldError } from '../common/validation.js';
 import {
   type Invoice,
   type InvoiceItem,
+  type InvoiceOrder,
   type Order,
   Prisma,
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  COMBINABLE_STATUS,
+  combineError,
+  combineKey,
+  lineDescription,
+  splitShares,
+} from './combined-invoice.js';
 import { InvoiceCreateCoreDto } from './dto/order.dto.js';
 import {
   calculateInvoice,
@@ -28,6 +36,7 @@ import {
   BILLING_STAGE_STATUSES,
   PROTECTED_ORDER_KEYS,
 } from './order-workflow.js';
+import { jobServiceFee, type ContractRateData } from './job-fee.js';
 import { OrdersRepository } from './orders.repository.js';
 import { pnbpFields, type PnbpQuote } from './pnbp.js';
 import { PnbpService } from './pnbp.service.js';
@@ -60,10 +69,45 @@ const INVOICE_COMPUTED_KEYS = [
   'pnbpDetail',
 ] as const;
 
+/** Relasi yang selalu ikut dibaca bersama invoice */
+const INVOICE_INCLUDE = {
+  items: { orderBy: { position: 'asc' } },
+  order: { select: { orderNo: true } },
+  orders: {
+    orderBy: { position: 'asc' },
+    include: { order: { select: { orderNo: true } } },
+  },
+} satisfies Prisma.InvoiceInclude;
+
 type InvoiceWithRelations = Invoice & {
   items: InvoiceItem[];
   order: Pick<Order, 'orderNo'>;
+  orders: (InvoiceOrder & { order: Pick<Order, 'orderNo'> })[];
 };
+
+/** Invoice yang menagih order ini (invoice biasa maupun gabungan) */
+const ofOrder = (orderId: string) =>
+  ({ orders: { some: { orderId } } }) satisfies Prisma.InvoiceWhereInput;
+
+/** Rincian PNBP satu order untuk disimpan di invoice_orders.data */
+const pnbpShareData = (
+  pnbp: PnbpQuote | undefined,
+): Record<string, unknown> => ({
+  ...pnbpFields(pnbp),
+  ...(pnbp
+    ? {
+        pnbpDetail: {
+          portName: pnbp.portName,
+          activity: pnbp.activity,
+          tonnage: pnbp.tonnage,
+          free: pnbp.free,
+          freeReason: pnbp.freeReason ?? null,
+          hasMasterRate: pnbp.hasMasterRate,
+          lines: pnbp.lines,
+        },
+      }
+    : {}),
+});
 
 const num = (v: Prisma.Decimal | null | undefined) => (v ? v.toNumber() : 0);
 const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
@@ -127,10 +171,10 @@ export class InvoicesService {
    */
   private async assertNoActiveInvoice(
     client: Pick<Prisma.TransactionClient, 'invoice'>,
-    order: Order,
+    order: Pick<Order, 'id' | 'orderNo'>,
   ) {
     const active = await client.invoice.findFirst({
-      where: { orderId: order.id, status: { not: 'Batal' } },
+      where: { ...ofOrder(order.id), status: { not: 'Batal' } },
       select: { invoiceNo: true, status: true },
       orderBy: { createdAt: 'desc' },
     });
@@ -147,12 +191,11 @@ export class InvoicesService {
     const invoices = await this.prisma.invoice.findMany({
       where: {
         ...(filter.status ? { status: filter.status } : {}),
-        ...(filter.orderNo ? { order: { orderNo: filter.orderNo } } : {}),
+        ...(filter.orderNo
+          ? { orders: { some: { order: { orderNo: filter.orderNo } } } }
+          : {}),
       },
-      include: {
-        items: { orderBy: { position: 'asc' } },
-        order: { select: { orderNo: true } },
-      },
+      include: INVOICE_INCLUDE,
       orderBy: [{ invoiceDate: 'desc' }, { createdAt: 'desc' }],
     });
     return invoices.map((i) => this.toResponse(i));
@@ -257,20 +300,7 @@ export class InvoicesService {
         ),
       ),
       includePnbp: pnbp !== undefined,
-      ...pnbpFields(pnbp),
-      ...(pnbp
-        ? {
-            pnbpDetail: {
-              portName: pnbp.portName,
-              activity: pnbp.activity,
-              tonnage: pnbp.tonnage,
-              free: pnbp.free,
-              freeReason: pnbp.freeReason ?? null,
-              hasMasterRate: pnbp.hasMasterRate,
-              lines: pnbp.lines,
-            },
-          }
-        : {}),
+      ...pnbpShareData(pnbp),
     };
 
     let created: InvoiceWithRelations;
@@ -312,11 +342,19 @@ export class InvoicesService {
                 amount: l.amount,
               })),
             },
+            orders: {
+              create: {
+                orderId: order.id,
+                position: 0,
+                jasaAmount: totals.subtotal.sub(totals.discount),
+                ppnAmount: totals.ppnAmount,
+                pnbpAmount: totals.pnbpAmount,
+                grandTotal: totals.grandTotal,
+                data: pnbpShareData(pnbp) as Prisma.InputJsonValue,
+              },
+            },
           },
-          include: {
-            items: { orderBy: { position: 'asc' } },
-            order: { select: { orderNo: true } },
-          },
+          include: INVOICE_INCLUDE,
         });
       });
     } catch (err) {
@@ -337,6 +375,294 @@ export class InvoicesService {
     await this.audit.record(user, 'invoice.create', 'invoice', created.id, {
       invoiceNo,
       orderNo,
+      billTo: created.billTo,
+      grandTotal: created.grandTotal.toString(),
+    });
+    return this.toResponse(created);
+  }
+
+  // ---------- Invoice gabungan (RKBM saja, kapal sama) ----------
+
+  private async activeContracts(): Promise<ContractRateData[]> {
+    const rates = await this.prisma.contractRate.findMany({
+      where: { status: 'Aktif' },
+      orderBy: { position: 'asc' },
+    });
+    return rates.map((r) => ({
+      ...(r.data as Record<string, unknown>),
+      customerName: r.customerName,
+      service: r.service,
+      location: r.location,
+      status: r.status,
+    }));
+  }
+
+  private static combinable(order: Order) {
+    const data = (order.data ?? {}) as Record<string, unknown>;
+    return {
+      orderNo: order.orderNo,
+      customer: order.customer,
+      service: order.service,
+      vessel: order.vessel,
+      rkbmType: data.rkbmType,
+      data,
+    };
+  }
+
+  /** Nilai jasa & PNBP satu order untuk invoice gabungan (rumus = modal invoice / Analitik) */
+  private async orderBill(order: Order, contracts: ContractRateData[]) {
+    const data = (order.data ?? {}) as Record<string, unknown>;
+    const fee = jobServiceFee({ ...order, data }, contracts);
+    const pnbp = await this.pnbp.quoteForOrder(order);
+    return {
+      jasaAmount: fee.priced ? fee.amount : 0,
+      priced: fee.priced && fee.amount > 0,
+      pnbp,
+      tonnage:
+        (typeof data.finalDsr === 'number' && data.finalDsr > 0
+          ? data.finalDsr
+          : typeof data.estimatedTonnage === 'number'
+            ? data.estimatedTonnage
+            : 0) || 0,
+    };
+  }
+
+  /**
+   * Order lain yang bisa ditagih bersama order ini dalam satu invoice: order RKBM dengan customer,
+   * Mother Vessel, dan jenis RKBM sama, status Siap Ditagihkan, belum punya invoice aktif.
+   * Order ini selalu ada di urutan pertama.
+   */
+  async combinableFor(orderNo: string) {
+    const order = await this.orders.getOrThrow(orderNo);
+    const key = combineKey(InvoicesService.combinable(order));
+    if (key.key === null) {
+      return { orderNo, eligible: false, reason: key.reason, orders: [] };
+    }
+    const candidates = await this.prisma.order.findMany({
+      where: {
+        deletedAt: null,
+        status: COMBINABLE_STATUS,
+        // Kapal & jenis RKBM dicocokkan lewat combineKey (spasi ganda / huruf besar-kecil diabaikan)
+        customer: { equals: order.customer, mode: 'insensitive' },
+        invoiceLinks: { none: { invoice: { status: { not: 'Batal' } } } },
+      },
+      orderBy: { orderNo: 'asc' },
+    });
+    const group = [
+      order,
+      ...candidates.filter(
+        (o) =>
+          o.id !== order.id &&
+          combineKey(InvoicesService.combinable(o)).key === key.key,
+      ),
+    ];
+    const contracts = await this.activeContracts();
+    const orders = [];
+    for (const o of group) {
+      const bill = await this.orderBill(o, contracts);
+      const c = InvoicesService.combinable(o);
+      orders.push({
+        orderNo: o.orderNo,
+        status: o.status,
+        customer: o.customer,
+        vessel: o.vessel,
+        service: o.service,
+        rkbmType: typeof c.rkbmType === 'string' ? c.rkbmType : null,
+        description: lineDescription(c),
+        tonnage: bill.tonnage,
+        jasaAmount: bill.jasaAmount,
+        priced: bill.priced,
+        pnbpAmount: bill.pnbp.total,
+        pnbpBilledIn: bill.pnbp.billedIn?.invoiceNo ?? null,
+        actualCompleteDate:
+          typeof c.data.actualCompleteDate === 'string'
+            ? c.data.actualCompleteDate
+            : null,
+      });
+    }
+    const self = orders[0];
+    const reason =
+      self.status !== COMBINABLE_STATUS
+        ? `${orderNo} berstatus "${self.status}"; hanya order Siap Ditagihkan yang bisa digabung.`
+        : orders.length < 2
+          ? 'Belum ada order lain dengan customer, Mother Vessel, dan jenis RKBM yang sama yang siap ditagih.'
+          : undefined;
+    return { orderNo, eligible: !reason, reason, orders };
+  }
+
+  /**
+   * Terbitkan SATU invoice untuk beberapa order RKBM (customer, Mother Vessel, dan jenis
+   * RKBM sama). Nilai jasa per order dihitung server dari tarif kontrak, PPN dari total, PNBP
+   * dijumlahkan. Status invoice (Diterima, Lunas, Batal) berlaku untuk semua order di dalamnya.
+   */
+  async createCombined(body: unknown, user: AuthUser) {
+    const raw = (typeof body === 'object' && body !== null ? body : {}) as {
+      orderNos?: unknown;
+    };
+    const orderNos = Array.isArray(raw.orderNos)
+      ? raw.orderNos.filter((v): v is string => typeof v === 'string')
+      : [];
+    if (
+      orderNos.length !==
+      (Array.isArray(raw.orderNos) ? raw.orderNos.length : -1)
+    ) {
+      throw validationException([
+        {
+          field: 'orderNos',
+          message: 'Pilih order yang akan digabung (daftar nomor JOB).',
+        },
+      ]);
+    }
+    const payload = await validateFlexible(InvoiceCreateCoreDto, body);
+    const orders: Order[] = [];
+    for (const no of orderNos) orders.push(await this.orders.getOrThrow(no));
+    const error = combineError(
+      orders.map((o) => InvoicesService.combinable(o)),
+    );
+    if (error) {
+      throw validationException([{ field: 'orderNos', message: error }]);
+    }
+    const notReady = orders.find((o) => o.status !== COMBINABLE_STATUS);
+    if (notReady) {
+      throw new ConflictException(
+        `Order ${notReady.orderNo} berstatus "${notReady.status}"; hanya order Siap Ditagihkan yang bisa digabung.`,
+      );
+    }
+    for (const o of orders) await this.assertNoActiveInvoice(this.prisma, o);
+    if (
+      typeof payload.invoiceDocUrl !== 'string' ||
+      !payload.invoiceDocUrl.trim()
+    ) {
+      throw validationException([
+        {
+          field: 'invoiceDocUrl',
+          message:
+            'Unggah dokumen invoice resmi (PDF/gambar) sebelum menerbitkan invoice.',
+        },
+      ]);
+    }
+    const includePnbp = payload.includePnbp !== false;
+    const contracts = await this.activeContracts();
+    const bills: { order: Order; jasaAmount: number; pnbp?: PnbpQuote }[] = [];
+    for (const o of orders) {
+      const bill = await this.orderBill(o, contracts);
+      if (!bill.priced) {
+        throw new ConflictException(
+          `Nilai jasa ${o.orderNo} belum bisa dihitung (tarif kontrak tidak ditemukan). Lengkapi Master Data Tarif Kontrak dulu.`,
+        );
+      }
+      if (includePnbp && bill.pnbp.billedIn && bill.pnbp.total > 0) {
+        const message = `PNBP ${o.orderNo} sudah ditagihkan di invoice ${bill.pnbp.billedIn.invoiceNo}. Hapus centang "Sertakan Reimbursement PNBP".`;
+        throw new ConflictException({
+          message,
+          errors: [{ field: 'includePnbp', message }],
+        });
+      }
+      const pnbp =
+        includePnbp && bill.pnbp.applicable && !bill.pnbp.free
+          ? bill.pnbp
+          : undefined;
+      bills.push({ order: o, jasaAmount: bill.jasaAmount, pnbp });
+    }
+    const totals = calculateInvoice({
+      items: bills.map((b) => ({
+        description: lineDescription(InvoicesService.combinable(b.order)),
+        qty: 1,
+        unitPrice: b.jasaAmount,
+      })),
+      pnbpAmount: bills.reduce((sum, b) => sum + (b.pnbp?.total ?? 0), 0),
+    });
+    const shares = splitShares(
+      bills.map((b, i) => ({
+        jasaAmount: totals.lines[i].amount,
+        pnbpAmount: new Prisma.Decimal(b.pnbp?.total ?? 0),
+      })),
+      totals.ppnAmount,
+    );
+    const invoiceNo = String(payload.invoiceNo).trim();
+    const extra = {
+      ...Object.fromEntries(
+        Object.entries(payload).filter(
+          ([k]) =>
+            !(INVOICE_COMPUTED_KEYS as readonly string[]).includes(k) &&
+            k !== 'orderNos',
+        ),
+      ),
+      includePnbp,
+      combined: true,
+    };
+
+    let created: InvoiceWithRelations;
+    try {
+      created = await this.prisma.$transaction(async (tx) => {
+        // Kunci semua order (urutan tetap agar tidak saling menunggu)
+        for (const o of [...orders].sort((a, b) => a.id.localeCompare(b.id))) {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${o.id}))`;
+        }
+        for (const o of orders) await this.assertNoActiveInvoice(tx, o);
+        return tx.invoice.create({
+          data: {
+            invoiceNo,
+            invoiceNoKey: invoiceNoKey(invoiceNo),
+            orderId: orders[0].id,
+            billTo:
+              typeof payload.billTo === 'string' && payload.billTo.trim()
+                ? payload.billTo.trim()
+                : orders[0].customer,
+            status: 'Terkirim',
+            invoiceDate: parseDateOnly(payload.invoiceDate) as Date,
+            dueDate: parseDateOnly(payload.dueDate),
+            subtotal: totals.subtotal,
+            discount: totals.discount,
+            ppnRate: totals.ppnRate,
+            ppnAmount: totals.ppnAmount,
+            totalJasa: totals.totalJasa,
+            pnbpAmount: totals.pnbpAmount,
+            grandTotal: totals.grandTotal,
+            sentDate: parseDateOnly(this.today()),
+            data: extra as Prisma.InputJsonValue,
+            createdById: user.id,
+            items: {
+              create: totals.lines.map((l, position) => ({
+                position,
+                description: l.description,
+                qty: l.qty,
+                unitPrice: l.unitPrice,
+                amount: l.amount,
+              })),
+            },
+            orders: {
+              create: bills.map((b, position) => ({
+                orderId: b.order.id,
+                position,
+                ...shares[position],
+                data: pnbpShareData(b.pnbp) as Prisma.InputJsonValue,
+              })),
+            },
+          },
+          include: INVOICE_INCLUDE,
+        });
+      });
+    } catch (err) {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2002'
+      ) {
+        const { message } = await this.checkNumber(invoiceNo);
+        throw new ConflictException({
+          message,
+          errors: [{ field: 'invoiceNo', message }],
+        });
+      }
+      throw err;
+    }
+
+    for (const o of orders) await this.syncOrder(o.id);
+    await this.audit.record(user, 'invoice.create', 'invoice', created.id, {
+      invoiceNo,
+      orderNo: orderNos[0],
+      orderNos,
+      combined: true,
       billTo: created.billTo,
       grandTotal: created.grandTotal.toString(),
     });
@@ -406,8 +732,8 @@ export class InvoicesService {
   /** Invoice aktif (tidak batal) milik order, untuk endpoint lama per order */
   async activeForOrder(orderId: string) {
     return this.prisma.invoice.findMany({
-      where: { orderId, status: { not: 'Batal' } },
-      include: { items: true, order: { select: { orderNo: true } } },
+      where: { ...ofOrder(orderId), status: { not: 'Batal' } },
+      include: INVOICE_INCLUDE,
     });
   }
 
@@ -420,12 +746,9 @@ export class InvoicesService {
     const saved = await this.prisma.invoice.update({
       where: { id: invoice.id },
       data,
-      include: {
-        items: { orderBy: { position: 'asc' } },
-        order: { select: { orderNo: true } },
-      },
+      include: INVOICE_INCLUDE,
     });
-    await this.syncOrder(invoice.orderId);
+    for (const link of saved.orders) await this.syncOrder(link.orderId);
     return this.toResponse(saved);
   }
 
@@ -439,9 +762,18 @@ export class InvoicesService {
         where: { id: orderId },
       });
       const invoices = await this.prisma.invoice.findMany({
-        where: { orderId },
+        where: ofOrder(orderId),
         orderBy: { createdAt: 'asc' },
+        include: {
+          orders: {
+            orderBy: { position: 'asc' },
+            include: { order: { select: { orderNo: true } } },
+          },
+        },
       });
+      /** Bagian order ini di sebuah invoice (invoice gabungan menagih beberapa order) */
+      const shareOf = (i: (typeof invoices)[number]) =>
+        i.orders.find((l) => l.orderId === orderId);
       const active = invoices.filter((i) => i.status !== 'Batal');
       const status = orderStatusFromInvoices(
         order.status,
@@ -469,16 +801,17 @@ export class InvoicesService {
         .reverse()
         .map(docOf)
         .find((d) => d.invoiceDocUrl);
-      // Rincian PNBP order = invoice aktif yang memuat PNBP (maksimal satu per order)
-      const pnbpInvoice = active.find((i) => num(i.pnbpAmount) > 0);
-      const pnbpData = (pnbpInvoice?.data ?? {}) as Record<string, unknown>;
+      // Rincian PNBP order = invoice aktif yang memuat PNBP order ini (maksimal satu per order)
+      const pnbpInvoice = active.find((i) => num(shareOf(i)?.pnbpAmount) > 0);
+      const pnbpShare = pnbpInvoice ? shareOf(pnbpInvoice) : undefined;
+      const pnbpData = (pnbpShare?.data ?? {}) as Record<string, unknown>;
       const pnbpOf = (k: string) => finite(pnbpData[k]) ?? 0;
       const summary = {
         pnbpBarangAmount: pnbpOf('pnbpBarangAmount'),
         pnbpPengawasanAmount: pnbpOf('pnbpPengawasanAmount'),
         pnbpJasaPbmAmount: pnbpOf('pnbpJasaPbmAmount'),
         pnbpAlatBeratAmount: pnbpOf('pnbpAlatBeratAmount'),
-        totalPnbpReimbursement: num(pnbpInvoice?.pnbpAmount),
+        totalPnbpReimbursement: num(pnbpShare?.pnbpAmount),
         pnbpInvoiceNo: pnbpInvoice?.invoiceNo ?? null,
         invoices: invoices.map((i) => ({
           id: i.id,
@@ -487,7 +820,11 @@ export class InvoicesService {
           status: i.status,
           invoiceDate: day(i.invoiceDate),
           grandTotal: num(i.grandTotal),
-          pnbpAmount: num(i.pnbpAmount),
+          pnbpAmount: num(shareOf(i)?.pnbpAmount),
+          /** Bagian order ini (jasa + PPN + PNBP); sama dengan grandTotal untuk invoice biasa */
+          orderTotal: num(shareOf(i)?.grandTotal),
+          combined: i.orders.length > 1,
+          orderNos: i.orders.map((l) => l.order.orderNo),
           ...docOf(i),
         })),
         invoiceDocUrl: latestDoc?.invoiceDocUrl ?? null,
@@ -495,7 +832,11 @@ export class InvoicesService {
         invoiceNo: active.length
           ? active.map((i) => i.invoiceNo).join(', ')
           : null,
-        totalInvoice: active.reduce((s, i) => s + num(i.grandTotal), 0),
+        // Invoice gabungan: hanya bagian order ini, supaya total semua order tidak terhitung ganda
+        totalInvoice: active.reduce(
+          (s, i) => s + num(shareOf(i)?.grandTotal),
+          0,
+        ),
         sentDate: day(
           active
             .map((i) => i.sentDate)
@@ -577,10 +918,7 @@ export class InvoicesService {
     const invoice = await this.prisma.invoice
       .findUnique({
         where: { id },
-        include: {
-          items: { orderBy: { position: 'asc' } },
-          order: { select: { orderNo: true } },
-        },
+        include: INVOICE_INCLUDE,
       })
       .catch(() => null);
     if (!invoice) {
@@ -629,6 +967,15 @@ export class InvoicesService {
       totalJasa: num(i.totalJasa),
       pnbpAmount: num(i.pnbpAmount),
       grandTotal: num(i.grandTotal),
+      /** Invoice gabungan menagih lebih dari satu order */
+      combined: i.orders.length > 1,
+      orders: i.orders.map((l) => ({
+        orderNo: l.order.orderNo,
+        jasaAmount: num(l.jasaAmount),
+        ppnAmount: num(l.ppnAmount),
+        pnbpAmount: num(l.pnbpAmount),
+        grandTotal: num(l.grandTotal),
+      })),
       sentDate: day(i.sentDate),
       receivedDate: day(i.receivedDate),
       paymentDate: day(i.paymentDate),
