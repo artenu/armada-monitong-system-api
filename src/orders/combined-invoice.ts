@@ -3,7 +3,8 @@ import { serviceKind } from './required-docs.js';
 
 /**
  * Invoice gabungan (keputusan Finance 17 Des 2026): beberapa order RKBM dengan customer yang
- * sama dan mother vessel yang sama boleh ditagih dalam satu invoice. Jenis RKBM-nya juga harus sama (Muat dengan Muat, Bongkar dengan Bongkar).
+ * sama, mother vessel yang sama, dan Tanggal Pekerjaan yang sama (tambahan 18 Des) boleh ditagih
+ * dalam satu invoice. Jenis RKBM-nya juga harus sama (Muat dengan Muat, Bongkar dengan Bongkar).
  * Hanya RKBM (revisi 17 Des: Kepabeanan tidak ikut). Finance memilih sendiri order yang
  * digabung. PPh 23 tidak dihitung; PNBP ikut dijumlahkan.
  */
@@ -22,6 +23,8 @@ export interface CombinableOrder {
   service: string;
   vessel: string | null | undefined;
   rkbmType?: unknown;
+  /** Tanggal Pekerjaan (data.startDate, YYYY-MM-DD) */
+  startDate?: unknown;
 }
 
 const norm = (v: unknown) =>
@@ -36,6 +39,13 @@ export const vesselKey = (v: unknown): string => {
   const s = v.toUpperCase().replace(/[.,]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!s || /^-+$/.test(s)) return '';
   return s.replace(/^M ?V /, '').trim();
+};
+
+/** Tanggal Pekerjaan sebagai YYYY-MM-DD; '' bila kosong / tidak valid */
+export const workDateKey = (v: unknown): string => {
+  if (typeof v !== 'string') return '';
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(v.trim());
+  return m ? m[1] : '';
 };
 
 /** Kunci kelompok gabungan; null bila order ini tidak bisa digabung (alasan di `reason`) */
@@ -56,8 +66,21 @@ export const combineKey = (
       reason: `${order.orderNo}: belum ada Mother Vessel, jadi tidak bisa digabung.`,
     };
   }
+  const workDate = workDateKey(order.startDate);
+  if (!workDate) {
+    return {
+      key: null,
+      reason: `${order.orderNo}: belum ada Tanggal Pekerjaan, jadi tidak bisa digabung.`,
+    };
+  }
   return {
-    key: [kind, norm(order.customer), vessel, norm(order.rkbmType)].join('|'),
+    key: [
+      kind,
+      norm(order.customer),
+      vessel,
+      norm(order.rkbmType),
+      workDate,
+    ].join('|'),
   };
 };
 
@@ -83,11 +106,12 @@ export const combineError = (
     [(o) => norm(o.customer), 'customernya'],
     [(o) => vesselKey(o.vessel), 'Mother Vessel-nya'],
     [(o) => norm(o.rkbmType), 'jenis RKBM-nya'],
+    [(o) => workDateKey(o.startDate), 'Tanggal Pekerjaan-nya'],
   ];
   for (const [pick, what] of checks) {
     const other = differ(pick);
     if (other) {
-      return `${other.orderNo} tidak bisa digabung dengan ${first.orderNo} karena ${what} berbeda. Invoice gabungan hanya untuk customer, Mother Vessel, dan jenis RKBM yang sama.`;
+      return `${other.orderNo} tidak bisa digabung dengan ${first.orderNo} karena ${what} berbeda. Invoice gabungan hanya untuk customer, Mother Vessel, jenis RKBM, dan Tanggal Pekerjaan yang sama.`;
     }
   }
   return null;
