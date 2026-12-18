@@ -175,6 +175,14 @@ export class CombinableOrderDto {
 
   @ApiProperty({ type: String, nullable: true, example: 'Muat' })
   rkbmType!: string | null;
+  @ApiProperty({
+    type: String,
+    format: 'date',
+    nullable: true,
+    description:
+      'Tanggal Pekerjaan; invoice gabungan hanya untuk tanggal yang sama',
+  })
+  startDate!: string | null;
 
   @ApiProperty({
     type: String,

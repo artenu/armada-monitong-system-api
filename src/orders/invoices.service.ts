@@ -23,6 +23,7 @@ import {
   combineKey,
   lineDescription,
   splitShares,
+  workDateKey,
 } from './combined-invoice.js';
 import { InvoiceCreateCoreDto } from './dto/order.dto.js';
 import {
@@ -405,6 +406,7 @@ export class InvoicesService {
       service: order.service,
       vessel: order.vessel,
       rkbmType: data.rkbmType,
+      startDate: data.startDate,
       data,
     };
   }
@@ -468,6 +470,7 @@ export class InvoicesService {
         vessel: o.vessel,
         service: o.service,
         rkbmType: typeof c.rkbmType === 'string' ? c.rkbmType : null,
+        startDate: workDateKey(c.startDate) || null,
         description: lineDescription(c),
         tonnage: bill.tonnage,
         jasaAmount: bill.jasaAmount,
@@ -485,7 +488,7 @@ export class InvoicesService {
       self.status !== COMBINABLE_STATUS
         ? `${orderNo} berstatus "${self.status}"; hanya order Siap Ditagihkan yang bisa digabung.`
         : orders.length < 2
-          ? 'Belum ada order lain dengan customer, Mother Vessel, dan jenis RKBM yang sama yang siap ditagih.'
+          ? 'Belum ada order lain dengan customer, Mother Vessel, jenis RKBM, dan Tanggal Pekerjaan yang sama yang siap ditagih.'
           : undefined;
     return { orderNo, eligible: !reason, reason, orders };
   }

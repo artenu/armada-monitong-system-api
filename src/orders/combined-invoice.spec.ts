@@ -5,6 +5,7 @@ import {
   lineDescription,
   splitShares,
   vesselKey,
+  workDateKey,
 } from './combined-invoice.js';
 import { calculateInvoice } from './invoice-math.js';
 
@@ -18,6 +19,7 @@ const rkbm = (orderNo: string, over: Record<string, unknown> = {}) => ({
   service: RKBM,
   vessel: 'MV. HABCO SIRIUS',
   rkbmType: 'Muat',
+  startDate: '2026-12-07',
   ...over,
 });
 
@@ -53,6 +55,11 @@ describe('combineError', () => {
     ['customer', { customer: 'PT CEP' }, /customernya berbeda/],
     ['kapal', { vessel: 'MV. LAIN' }, /Mother Vessel-nya berbeda/],
     ['jenis RKBM', { rkbmType: 'Bongkar' }, /jenis RKBM-nya berbeda/],
+    [
+      'Tanggal Pekerjaan',
+      { startDate: '2026-12-08' },
+      /Tanggal Pekerjaan-nya berbeda/,
+    ],
   ])('menolak %s yang berbeda', (_, over, message) => {
     expect(combineError([rkbm('JOB-1'), rkbm('JOB-2', over)])).toMatch(message);
   });
@@ -171,5 +178,21 @@ describe('vesselKey', () => {
         rkbm('JOB-2', { vessel: 'MV HABCO SIRIUS' }),
       ]),
     ).toBeNull();
+  });
+});
+
+describe('workDateKey', () => {
+  it('mengambil YYYY-MM-DD; kosong bila tidak ada / tidak valid', () => {
+    expect(workDateKey('2026-12-07')).toBe('2026-12-07');
+    expect(workDateKey('2026-12-07T08:00:00.000Z')).toBe('2026-12-07');
+    for (const v of ['', '07/12/2026', null, undefined, 5]) {
+      expect(workDateKey(v)).toBe('');
+    }
+  });
+
+  it('order tanpa Tanggal Pekerjaan tidak bisa digabung', () => {
+    expect(combineKey(rkbm('JOB-9', { startDate: '' })).reason).toMatch(
+      /JOB-9: belum ada Tanggal Pekerjaan/,
+    );
   });
 });
