@@ -9,8 +9,13 @@ import {
 
 describe('order-workflow', () => {
   describe('pembatalan order', () => {
-    it('boleh dibatalkan sebelum tahap Finance', () => {
-      for (const s of ['Operational', 'Proses Muat', 'Selesai Muat']) {
+    it('boleh dibatalkan sebelum tahap Finance atau saat dikembalikan Finance', () => {
+      for (const s of [
+        'Operational',
+        'Proses Muat',
+        'Selesai Muat',
+        'Perlu Revisi',
+      ]) {
         expect(isCancellable(s)).toBe(true);
       }
     });
@@ -45,6 +50,12 @@ describe('order-workflow', () => {
     it('default "Proses Muat"', () => {
       expect(resolveOperationalStatus('Operational', undefined)).toBe(
         'Proses Muat',
+      );
+    });
+
+    it('order Perlu Revisi tetap Perlu Revisi saat Update Ops disimpan', () => {
+      expect(resolveOperationalStatus('Perlu Revisi', 'Siap Ditagihkan')).toBe(
+        'Perlu Revisi',
       );
     });
 

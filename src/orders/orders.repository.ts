@@ -89,8 +89,11 @@ export class OrdersRepository {
     return orders.map((o) => this.toResponse(o));
   }
 
-  async getOrThrow(orderNo: string): Promise<Order> {
-    const order = await this.prisma.order.findFirst({
+  async getOrThrow(
+    orderNo: string,
+    client: Pick<Prisma.TransactionClient, 'order'> = this.prisma,
+  ): Promise<Order> {
+    const order = await client.order.findFirst({
       where: { orderNo, deletedAt: null },
     });
     if (!order) {
@@ -151,12 +154,13 @@ export class OrdersRepository {
     order: Order,
     changes: Record<string, unknown>,
     status?: string,
+    client: Pick<Prisma.TransactionClient, 'order'> = this.prisma,
   ): Promise<Order> {
     const data = {
       ...((order.data ?? {}) as Record<string, unknown>),
       ...changes,
     };
-    const result = await this.prisma.order.updateMany({
+    const result = await client.order.updateMany({
       where: { id: order.id, updatedAt: order.updatedAt },
       data: {
         status: status ?? order.status,
@@ -170,7 +174,7 @@ export class OrdersRepository {
         `Order ${order.orderNo} baru saja diubah pengguna lain. Muat ulang data lalu coba lagi.`,
       );
     }
-    return this.getOrThrow(order.orderNo);
+    return this.getOrThrow(order.orderNo, client);
   }
 
   async softDelete(order: Order) {

@@ -125,7 +125,10 @@ export const describeAudit = (
     case 'order.complete': {
       const finalDsr = num(d.finalDsr);
       return {
-        title: 'Selesai Muat/Bongkar — diteruskan ke Finance',
+        title:
+          d.revision === true
+            ? 'Revisi selesai — dikirim kembali ke Finance'
+            : 'Selesai Muat/Bongkar — diteruskan ke Finance',
         note:
           finalDsr !== undefined
             ? `Final DSR ${formatMt(finalDsr)}`
@@ -133,6 +136,24 @@ export const describeAudit = (
         status: to,
       };
     }
+    case 'order.revision_request':
+      return {
+        title: `Dikembalikan ke ${text(d.target) ?? 'tim terkait'} untuk revisi`,
+        note: text(d.opsReason)
+          ? `Sales: ${text(d.reason)}\nOperasional: ${text(d.opsReason)}`
+          : text(d.reason),
+        status: to,
+      };
+    case 'order.revision_forward':
+      return {
+        title: 'Revisi Sales selesai — diteruskan ke Operasional',
+        note: text(d.reason),
+      };
+    case 'order.revision_submit':
+      return {
+        title: 'Revisi selesai — dikirim kembali ke Finance',
+        status: to,
+      };
     case 'order.cancel':
       return {
         title: text(d.category)

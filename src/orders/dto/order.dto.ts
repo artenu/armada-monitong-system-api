@@ -13,11 +13,15 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import {
   CANCEL_REASON_CATEGORIES,
   type CancelReasonCategory,
+  RETURN_BOTH,
+  RETURN_TARGETS,
+  type ReturnTarget,
 } from '../order-workflow.js';
 
 /** "YYYY-MM-DD" atau "YYYY-MM-DDTHH:mm..." */
@@ -417,6 +421,40 @@ export class CancelOrderDto {
   @MinLength(5, { message: 'Keterangan pembatalan minimal 5 karakter' })
   @MaxLength(500, { message: 'Keterangan pembatalan maksimal 500 karakter' })
   reason!: string;
+}
+
+/** Finance mengembalikan order yang datanya salah ke tim yang harus memperbaiki */
+export class ReturnOrderDto {
+  @ApiProperty({
+    enum: RETURN_TARGETS,
+    example: 'Operasional',
+    description:
+      'Untuk "Sales & Operasional", Sales memperbaiki dulu lalu order otomatis ke Operasional',
+  })
+  @IsIn(RETURN_TARGETS, {
+    message:
+      'Pilih tim yang harus memperbaiki: Operasional, Sales, atau Sales & Operasional',
+  })
+  target!: ReturnTarget;
+
+  @ApiProperty({
+    example: 'Final DSR tidak sama dengan dokumen DSR (7.300 MT)',
+  })
+  @IsString({ message: 'Alasan pengembalian wajib diisi' })
+  @MinLength(5, { message: 'Alasan pengembalian minimal 5 karakter' })
+  @MaxLength(500, { message: 'Alasan pengembalian maksimal 500 karakter' })
+  reason!: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Wajib untuk target "Sales & Operasional": yang harus diperbaiki Operasional (`reason` untuk Sales)',
+    example: 'Dokumen SOF tertukar dengan order lain',
+  })
+  @ValidateIf((dto: ReturnOrderDto) => dto.target === RETURN_BOTH)
+  @IsString({ message: 'Alasan untuk Operasional wajib diisi' })
+  @MinLength(5, { message: 'Alasan untuk Operasional minimal 5 karakter' })
+  @MaxLength(500, { message: 'Alasan untuk Operasional maksimal 500 karakter' })
+  opsReason?: string;
 }
 
 export class CancelInvoiceDto {

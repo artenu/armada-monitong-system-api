@@ -9,7 +9,17 @@ import {
 import { vesselKey } from './combined-invoice.js';
 import { OrderCoreDto } from './dto/order.dto.js';
 import { buildOrderTimeline } from './order-timeline.js';
-import { DRAFT_STATUS, PROTECTED_ORDER_KEYS } from './order-workflow.js';
+import {
+  assertRevisionTarget,
+  CLEARED_REVISION,
+  forwardToOps,
+  salesRevisionChanges,
+} from './order-revision.js';
+import {
+  DRAFT_STATUS,
+  isRevision,
+  PROTECTED_ORDER_KEYS,
+} from './order-workflow.js';
 import { OrdersRepository } from './orders.repository.js';
 import { serviceKind } from './required-docs.js';
 
@@ -29,7 +39,7 @@ export const assertRkbmVessel = (service: unknown, vessel: unknown) => {
   ]);
 };
 
-/** Order tahap Sales: buat, ubah draft, hapus draft, kirim ke Operasional */
+/** Order tahap Sales: buat, ubah draft, hapus draft, kirim ke Operasional, perbaiki revisi */
 @Injectable()
 export class OrdersService {
   constructor(
@@ -68,11 +78,17 @@ export class OrdersService {
 
   async update(orderNo: string, body: unknown, user: AuthUser) {
     const order = await this.orders.getOrThrow(orderNo);
-    this.assertDraft(order.status, orderNo, 'diubah');
-    const changes = omitKeys(
+    const revising = isRevision(order.status);
+    if (revising) {
+      assertRevisionTarget(order, 'Sales');
+    } else {
+      this.assertDraft(order.status, orderNo, 'diubah');
+    }
+    const fields = omitKeys(
       await validateFlexible(OrderCoreDto, body, { skipMissing: true }),
       PROTECTED_ORDER_KEYS,
     );
+    const changes = revising ? salesRevisionChanges(order, fields) : fields;
     assertRkbmVessel(
       'service' in changes ? changes.service : order.service,
       'vessel' in changes ? changes.vessel : order.vessel,
@@ -96,6 +112,43 @@ export class OrdersService {
     assertRkbmVessel(order.service, order.vessel);
     const updated = await this.orders.update(order, {}, 'Operational');
     await this.audit.record(user, 'order.send_to_ops', 'order', orderNo, {
+      from: order.status,
+      to: updated.status,
+    });
+    return this.orders.toResponse(updated);
+  }
+
+  /**
+   * Sales selesai memperbaiki order yang dikembalikan Finance. Langsung kembali ke Finance, kecuali
+   * perbaikannya membuat ada yang harus dilengkapi Operasional: order diteruskan ke Operasional dulu.
+   */
+  async resubmit(orderNo: string, user: AuthUser) {
+    const order = await this.orders.getOrThrow(orderNo);
+    if (!isRevision(order.status)) {
+      throw new ConflictException(
+        `Order ${orderNo} berstatus "${order.status}" dan tidak sedang direvisi.`,
+      );
+    }
+    assertRevisionTarget(order, 'Sales');
+    assertRkbmVessel(order.service, order.vessel);
+    const forward = forwardToOps(order, user.name);
+    if (forward) {
+      const forwarded = await this.orders.update(order, forward);
+      await this.audit.record(
+        user,
+        'order.revision_forward',
+        'order',
+        orderNo,
+        { target: 'Operasional', reason: forward.revisionReason },
+      );
+      return this.orders.toResponse(forwarded);
+    }
+    const updated = await this.orders.update(
+      order,
+      { ...CLEARED_REVISION },
+      'Siap Ditagihkan',
+    );
+    await this.audit.record(user, 'order.revision_submit', 'order', orderNo, {
       from: order.status,
       to: updated.status,
     });

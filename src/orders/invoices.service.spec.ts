@@ -28,10 +28,12 @@ describe('InvoicesService.create: satu invoice aktif per order', () => {
   const txFindFirst = vi.fn();
   const txCreate = vi.fn();
   const txLock = vi.fn();
+  const txOrder = vi.fn();
   const transaction = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
     fn({
       $executeRaw: txLock,
       invoice: { findFirst: txFindFirst, create: txCreate },
+      order: { findUnique: txOrder },
     }),
   );
   const service = new InvoicesService(
@@ -50,6 +52,7 @@ describe('InvoicesService.create: satu invoice aktif per order', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     txLock.mockResolvedValue(1);
+    txOrder.mockResolvedValue({ status: ORDER.status });
   });
 
   it('menolak (409) bila order masih punya invoice yang belum Batal', async () => {
@@ -70,6 +73,17 @@ describe('InvoicesService.create: satu invoice aktif per order', () => {
       }),
     );
     expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('menolak (409) bila order baru saja dikembalikan untuk revisi', async () => {
+    outerFindFirst.mockResolvedValue(null);
+    txFindFirst.mockResolvedValue(null);
+    txOrder.mockResolvedValue({ status: 'Perlu Revisi' });
+
+    await expect(service.create(ORDER.orderNo, BODY, USER)).rejects.toThrow(
+      /dikembalikan untuk revisi/,
+    );
+    expect(txCreate).not.toHaveBeenCalled();
   });
 
   it('menolak permintaan kedua yang lolos cek awal bersamaan (cek ulang di dalam kunci)', async () => {
