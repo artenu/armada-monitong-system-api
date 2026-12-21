@@ -29,6 +29,7 @@ import {
   isBillingStage,
   isCancellable,
   isCancelled,
+  isRevision,
   mergePositionHistory,
   PROTECTED_ORDER_KEYS,
   resolveCompleteStatus,
@@ -40,6 +41,7 @@ import {
   requireCompletionDate,
   resolveActualDateChange,
 } from './operation-dates.js';
+import { assertRevisionTarget, CLEARED_REVISION } from './order-revision.js';
 import { OrdersRepository } from './orders.repository.js';
 import { missingRequiredDocs, serviceKind } from './required-docs.js';
 
@@ -166,7 +168,7 @@ export class OperationalService {
   ) {
     const order = await this.orders.getOrThrow(orderNo);
     this.assertSentToOps(order.status, orderNo);
-    if (isBillingStage(order.status)) {
+    if (isBillingStage(order.status) || isRevision(order.status)) {
       throw new ConflictException(
         `Order ${orderNo} sudah masuk tahap penagihan ("${order.status}"). Lokasi armada tidak bisa diubah lagi.`,
       );
@@ -258,9 +260,12 @@ export class OperationalService {
     return this.orders.toResponse(updated);
   }
 
+  /** Selesai Muat/Bongkar; juga dipakai Operasional untuk menyelesaikan revisi dari Finance */
   async complete(orderNo: string, dto: CompleteOperationDto, user: AuthUser) {
     const order = await this.orders.getOrThrow(orderNo);
     this.assertSentToOps(order.status, orderNo);
+    const revising = isRevision(order.status);
+    assertRevisionTarget(order, 'Operasional');
     const stored = (order.data ?? {}) as Record<string, unknown>;
     if (!isBillingStage(order.status)) {
       this.assertRequiredDocs(orderNo, order.service, stored);
@@ -291,6 +296,7 @@ export class OperationalService {
         // RKBM tanpa Final DSR: kosongkan, PNBP & tagihan memakai estimasi tonase
         finalDsr: fleet.finalDsr ?? null,
         ...(fleet.fleetPairs ? { fleetPairs: fleet.fleetPairs } : {}),
+        ...(revising ? CLEARED_REVISION : {}),
       },
       resolveCompleteStatus(order.status),
     );
@@ -299,6 +305,7 @@ export class OperationalService {
       to: updated.status,
       completeDate,
       finalDsr: fleet.finalDsr ?? null,
+      ...(revising ? { revision: true } : {}),
       ...(dto.fleetPairs
         ? { fleetFinalDsr: dto.fleetPairs.map((p) => p.finalDsr ?? null) }
         : {}),
@@ -309,7 +316,8 @@ export class OperationalService {
   /**
    * Batalkan order dari Operasional (soft cancel). Data order, dokumen, dan riwayat tetap
    * tersimpan; status menjadi "Dibatalkan" dan order tidak bisa diproses lagi.
-   * Hanya sebelum tahap Finance (Operational / Proses Muat / Selesai Muat).
+   * Hanya sebelum tahap Finance (Operational / Proses Muat / Selesai Muat) atau saat dikembalikan
+   * Finance (Perlu Revisi).
    */
   async cancel(orderNo: string, dto: CancelOrderDto, user: AuthUser) {
     const order = await this.orders.getOrThrow(orderNo);
@@ -336,6 +344,7 @@ export class OperationalService {
         cancelReasonCategory: dto.category,
         cancelReason: reason,
         cancelledFromStatus: order.status,
+        ...CLEARED_REVISION,
       },
       CANCELLED_STATUS,
     );

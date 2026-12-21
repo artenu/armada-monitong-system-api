@@ -25,7 +25,7 @@ import {
   splitShares,
   workDateKey,
 } from './combined-invoice.js';
-import { InvoiceCreateCoreDto } from './dto/order.dto.js';
+import { InvoiceCreateCoreDto, type ReturnOrderDto } from './dto/order.dto.js';
 import {
   calculateInvoice,
   type InvoiceLineInput,
@@ -35,7 +35,11 @@ import {
 } from './invoice-math.js';
 import {
   BILLING_STAGE_STATUSES,
+  INVOICE_FROM,
+  isRevision,
   PROTECTED_ORDER_KEYS,
+  RETURN_BOTH,
+  REVISION_STATUS,
 } from './order-workflow.js';
 import { jobServiceFee, type ContractRateData } from './job-fee.js';
 import { OrdersRepository } from './orders.repository.js';
@@ -181,9 +185,88 @@ export class InvoicesService {
     });
     if (active) {
       throw new ConflictException(
-        `Order ${order.orderNo} sudah punya invoice ${active.invoiceNo} (${active.status}). Satu order hanya boleh punya satu invoice aktif; batalkan invoice itu dulu bila ingin menerbitkan ulang.`,
+        `Order ${order.orderNo} sudah punya invoice ${active.invoiceNo} (${active.status}). Satu order hanya boleh punya satu invoice aktif; batalkan invoice itu dulu bila ingin menerbitkan ulang atau mengembalikan order.`,
       );
     }
+  }
+
+  /** Order bisa dikembalikan tepat setelah statusnya dibaca, jadi dicek lagi di dalam kunci */
+  private async assertNotReturned(
+    tx: Pick<Prisma.TransactionClient, 'order'>,
+    order: Pick<Order, 'id' | 'orderNo'>,
+  ) {
+    const current = await tx.order.findUnique({
+      where: { id: order.id },
+      select: { status: true },
+    });
+    if (current && isRevision(current.status)) {
+      throw new ConflictException(
+        `Order ${order.orderNo} sedang dikembalikan untuk revisi. Tunggu sampai datanya diperbaiki.`,
+      );
+    }
+  }
+
+  /**
+   * Kembalikan order ke Operasional atau Sales karena datanya salah. Hanya order yang belum ditagih;
+   * bila ada invoice aktif, batalkan invoice-nya dulu. Memakai kunci yang sama dengan penerbitan
+   * invoice supaya order tidak dikembalikan dan ditagih bersamaan.
+   */
+  async returnForRevision(
+    orderNo: string,
+    dto: ReturnOrderDto,
+    user: AuthUser,
+  ) {
+    const reason = dto.reason.trim();
+    if (reason.length < 5) {
+      throw validationException([
+        { field: 'reason', message: 'Alasan pengembalian minimal 5 karakter' },
+      ]);
+    }
+    const both = dto.target === RETURN_BOTH;
+    const opsReason = both ? (dto.opsReason ?? '').trim() : null;
+    if (opsReason !== null && opsReason.length < 5) {
+      throw validationException([
+        {
+          field: 'opsReason',
+          message: 'Alasan untuk Operasional minimal 5 karakter',
+        },
+      ]);
+    }
+    const { id } = await this.orders.getOrThrow(orderNo);
+    const { from, updated } = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${id}))`;
+      const order = await this.orders.getOrThrow(orderNo, tx);
+      if (order.status === 'Lunas') {
+        throw new ConflictException(
+          `Order ${orderNo} sudah Lunas sehingga tidak bisa dikembalikan untuk revisi.`,
+        );
+      }
+      await this.assertNoActiveInvoice(tx, order);
+      if (!INVOICE_FROM.includes(order.status)) {
+        throw new ConflictException(
+          `Order ${orderNo} berstatus "${order.status}". Hanya order Siap Ditagihkan yang bisa dikembalikan untuk revisi.`,
+        );
+      }
+      const changes = {
+        revisionTarget: both ? 'Sales' : dto.target,
+        revisionReason: reason,
+        revisionRequestedBy: user.name,
+        revisionRequestedAt: new Date().toISOString(),
+        revisionOpsReason: opsReason,
+      };
+      return {
+        from: order.status,
+        updated: await this.orders.update(order, changes, REVISION_STATUS, tx),
+      };
+    });
+    await this.audit.record(user, 'order.revision_request', 'order', orderNo, {
+      from,
+      to: updated.status,
+      target: dto.target,
+      reason,
+      ...(opsReason ? { opsReason } : {}),
+    });
+    return this.orders.toResponse(updated);
   }
 
   // ---------- Baca ----------
@@ -309,6 +392,7 @@ export class InvoicesService {
       created = await this.prisma.$transaction(async (tx) => {
         // Kunci per order sampai transaksi selesai: dua permintaan bersamaan tidak bisa sama-sama lolos cek
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${order.id}))`;
+        await this.assertNotReturned(tx, order);
         await this.assertNoActiveInvoice(tx, order);
         return tx.invoice.create({
           data: {
@@ -602,7 +686,10 @@ export class InvoicesService {
         for (const o of [...orders].sort((a, b) => a.id.localeCompare(b.id))) {
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${o.id}))`;
         }
-        for (const o of orders) await this.assertNoActiveInvoice(tx, o);
+        for (const o of orders) {
+          await this.assertNotReturned(tx, o);
+          await this.assertNoActiveInvoice(tx, o);
+        }
         return tx.invoice.create({
           data: {
             invoiceNo,

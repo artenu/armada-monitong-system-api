@@ -23,6 +23,7 @@ import {
   ConfirmPaymentDto,
   MarkReceivedDto,
   PnbpQuoteDto,
+  ReturnOrderDto,
   UpdateDsrDocsDto,
   UpdatePositionDto,
 } from './dto/order.dto.js';
@@ -99,7 +100,9 @@ export class OrdersController {
   /**
    * Ubah order Draft
    *
-   * @remarks Hanya untuk order "Draft Sales". Field yang tidak dikirim tidak berubah.
+   * @remarks Hanya untuk order "Draft Sales", atau order "Perlu Revisi" yang dikembalikan ke Sales
+   * (semua data kecuali layanan; hasil Operasional tidak berubah). Field yang tidak dikirim tidak
+   * berubah.
    */
   @ApiData(OrderResponseDto, 401, 404, 409, 422)
   @Put(':id')
@@ -139,6 +142,22 @@ export class OrdersController {
   @ResponseMessage('Order dikirim ke tim Operasional')
   sendToOps(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     return this.orders.sendToOperational(id, user);
+  }
+
+  /**
+   * Kirim balik order revisi ke Finance
+   *
+   * @remarks Hanya untuk order "Perlu Revisi" yang dikembalikan ke Sales. Status kembali "Siap
+   * Ditagihkan". Bila perbaikannya membuat Operasional harus melengkapi sesuatu (mis. armada baru
+   * tanpa Final DSR), status tetap "Perlu Revisi" dan `revisionTarget` menjadi "Operasional".
+   */
+  @ApiData(OrderResponseDto, 401, 404, 409, 422)
+  @Post(':id/resubmit')
+  @HttpCode(200)
+  @Roles('sales', 'sales_ops')
+  @ResponseMessage('Revisi order dikirim')
+  resubmit(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.orders.resubmit(id, user);
   }
 }
 
@@ -216,7 +235,8 @@ export class OperationalController {
    * Selesaikan muat/bongkar dan teruskan ke Finance
    *
    * @remarks Status menjadi "Siap Ditagihkan". Dokumen wajib harus lengkap dan Final DSR wajib
-   * diisi (opsional untuk RKBM).
+   * diisi (opsional untuk RKBM). Juga dipakai untuk menyelesaikan order "Perlu Revisi" yang
+   * dikembalikan ke Operasional.
    */
   @ApiData(OrderResponseDto, 401, 404, 409, 422)
   @Post(':id/complete')
@@ -233,8 +253,8 @@ export class OperationalController {
   /**
    * Batalkan order dengan alasan
    *
-   * @remarks Hanya sebelum tahap Finance (Operational, Proses Muat, Selesai Muat). Data dan
-   * riwayat tetap tersimpan, tetapi order tidak bisa diproses lagi.
+   * @remarks Hanya sebelum tahap Finance (Operational, Proses Muat, Selesai Muat) atau saat
+   * dikembalikan Finance (Perlu Revisi). Data dan riwayat tetap tersimpan, tetapi order tidak bisa diproses lagi.
    */
   @ApiData(OrderResponseDto, 401, 404, 409, 422)
   @Post(':id/cancel')
@@ -263,12 +283,32 @@ export class BillingController {
   /**
    * Daftar order di tahap Finance
    *
-   * @remarks Order berstatus "Siap Ditagihkan" sampai "Lunas".
+   * @remarks Order berstatus "Siap Ditagihkan" sampai "Lunas", dan "Perlu Revisi".
    */
   @ApiData([OrderResponseDto], 401)
   @Get()
   findAll() {
     return this.billing.findAll();
+  }
+
+  /**
+   * Kembalikan order untuk revisi
+   *
+   * @remarks Untuk order "Siap Ditagihkan" yang datanya salah. Status menjadi "Perlu Revisi" dan
+   * order tidak bisa ditagih sampai tim tujuan mengirimnya kembali. 409 bila order masih punya
+   * invoice aktif (batalkan dulu) atau sudah Lunas. Dokumen dan riwayat tetap tersimpan.
+   * Target "Sales & Operasional": Sales memperbaiki dulu, lalu order otomatis ke Operasional.
+   */
+  @ApiData(OrderResponseDto, 401, 404, 409, 422)
+  @Post(':id/return')
+  @HttpCode(200)
+  @ResponseMessage('Order dikembalikan untuk revisi')
+  returnForRevision(
+    @Param('id') id: string,
+    @Body() dto: ReturnOrderDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.invoices.returnForRevision(id, dto, user);
   }
 
   /**

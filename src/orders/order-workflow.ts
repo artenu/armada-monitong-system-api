@@ -16,6 +16,7 @@ export const ORDER_STATUSES = [
   'Terkirim',
   'Diterima',
   'Lunas',
+  'Perlu Revisi',
   'Dibatalkan',
 ] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
@@ -25,14 +26,25 @@ export const DRAFT_STATUS: OrderStatus = 'Draft Sales';
 /** Order dibatalkan Operasional (soft cancel: data & riwayat tetap ada) */
 export const CANCELLED_STATUS: OrderStatus = 'Dibatalkan';
 
+/** Order dikembalikan Finance karena datanya salah; tim tujuan memperbaiki lalu mengirim balik */
+export const REVISION_STATUS: OrderStatus = 'Perlu Revisi';
+export const REVISION_TARGETS = ['Operasional', 'Sales'] as const;
+export type RevisionTarget = (typeof REVISION_TARGETS)[number];
+/** Kedua tim salah: Sales memperbaiki dulu, lalu otomatis ke Operasional, lalu Finance */
+export const RETURN_BOTH = 'Sales & Operasional';
+export const RETURN_TARGETS = [...REVISION_TARGETS, RETURN_BOTH] as const;
+export type ReturnTarget = (typeof RETURN_TARGETS)[number];
+export const isRevision = (status: string) => status === REVISION_STATUS;
+
 /**
- * Order hanya bisa dibatalkan sebelum masuk tahap Finance. Order yang sudah "Siap Ditagihkan"
- * ke atas sudah menjadi urusan penagihan, jadi tidak dibatalkan dari Operasional.
+ * Order hanya bisa dibatalkan sebelum masuk tahap Finance, atau saat dikembalikan Finance (mis. salah
+ * layanan). Order "Siap Ditagihkan" ke atas sudah menjadi urusan penagihan.
  */
 export const CANCELLABLE_STATUSES: readonly string[] = [
   'Operational',
   'Proses Muat',
   'Selesai Muat',
+  REVISION_STATUS,
 ];
 
 /** Kategori alasan pembatalan (dipilih Ops, plus keterangan wajib) */
@@ -67,7 +79,10 @@ export const OPERATIONAL_SETTABLE_STATUSES: readonly string[] = [
 ];
 
 /** Status yang tampil di halaman Billing */
-export const BILLING_LIST_STATUSES: readonly string[] = BILLING_STAGE_STATUSES;
+export const BILLING_LIST_STATUSES: readonly string[] = [
+  ...BILLING_STAGE_STATUSES,
+  REVISION_STATUS,
+];
 
 /** Asal status yang sah untuk tiap aksi Finance */
 export const INVOICE_FROM: readonly string[] = [
@@ -92,6 +107,12 @@ export const PROTECTED_ORDER_KEYS = [
   'cancelReasonCategory',
   'cancelReason',
   'cancelledFromStatus',
+  // Diisi server saat Finance mengembalikan order (POST /billing/orders/:id/return)
+  'revisionTarget',
+  'revisionReason',
+  'revisionRequestedBy',
+  'revisionRequestedAt',
+  'revisionOpsReason',
 ] as const;
 
 export const isBillingStage = (status: string) =>
@@ -102,7 +123,8 @@ export const resolveOperationalStatus = (
   current: string,
   requested: unknown,
 ): string => {
-  if (isBillingStage(current)) {
+  // Revisi selesai lewat tombol Selesai, bukan saat menyimpan Update Ops
+  if (isBillingStage(current) || isRevision(current)) {
     return current;
   }
   if (
