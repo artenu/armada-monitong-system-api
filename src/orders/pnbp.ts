@@ -12,7 +12,11 @@
  *          Jasa Barang Muatan = tonase x Rp 350 (Lokal) / Rp 700 (Ekspor/Impor), tetap, tidak dari Master;
  *          Jasa PBM Muatan    = tonase x tarif jasa PBM Master (Muara Berau 62,31 = 6.231 x 1%),
  *          sesuai invoice asli INV AMP PNBP 29 Jul 2026 (7.500 MT -> 2.625.000 + 467.325).
- * - Gratis: jetty private (dipilih di order, atau jetty milik End User) dan customer BUP (PTB).
+ *          Tarif dari kolom Master `rkbmPbmPerTon` (kosong = sama dengan `pbmPerTon`); 21 Des 2026:
+ *          Muara Berau PBM 58,94 tetapi RKBM tetap 62,31.
+ * - PBM  : baris bertarif 0 di Master tidak ditampilkan (Muara Berau: barang 0 = hanya Jasa PBM).
+ * - Gratis (RKBM saja): jetty private (dipilih di order, atau jetty milik End User) dan customer
+ *          BUP (PTB). PBM selalu membayar PNBP karena selalu ada Mother Vessel (keputusan 21 Des 2026).
  * - Lokasi: POD -> POL -> Lokasi Kegiatan; lokasi pertama yang terdaftar di Master PNBP dipakai.
  */
 import { Prisma } from '../generated/prisma/client.js';
@@ -26,6 +30,8 @@ export interface PnbpRate {
   barangEksporPerTon?: number;
   barangDomestikPerTon?: number;
   pbmPerTon?: number;
+  /** RKBM: tarif PNBP Jasa PBM Muatan; kosong = `pbmPerTon` */
+  rkbmPbmPerTon?: number;
   /** PBM saja: harga sewa alat berat per rentang tonase, dasar PNBP Jasa Alat Berat */
   alatBeratTiers?: AlatBeratTier[];
   /** Persentase dari harga sewa; default 20 */
@@ -266,10 +272,13 @@ export const quotePnbp = (
   };
   if (!base.applicable) return base;
 
+  // PBM tidak pernah gratis (keputusan 21 Des 2026)
   const privateJetty =
-    input.polJettyType === 'Private'
-      ? (jettyCandidates(input)[0] ?? '').trim() || 'Jetty Private'
-      : privateJettyOf(input, customers);
+    kind !== 'rkbm'
+      ? undefined
+      : input.polJettyType === 'Private'
+        ? (jettyCandidates(input)[0] ?? '').trim() || 'Jetty Private'
+        : privateJettyOf(input, customers);
   if (privateJetty) {
     return {
       ...base,
@@ -279,7 +288,7 @@ export const quotePnbp = (
       hasMasterRate: true,
     };
   }
-  if (isBup(input.customer)) {
+  if (kind === 'rkbm' && isBup(input.customer)) {
     return {
       ...base,
       free: true,
@@ -298,6 +307,7 @@ export const quotePnbp = (
   const pbmRate = found.pbmPerTon ?? 0;
   const lines: PnbpLine[] = [];
   if (kind === 'rkbm') {
+    const rkbmPbmRate = found.rkbmPbmPerTon ?? pbmRate;
     const barangRate = RKBM_BARANG_PER_TON[base.activity];
     lines.push(
       {
@@ -310,26 +320,30 @@ export const quotePnbp = (
       {
         key: 'jasaPbm',
         label: 'PNBP Jasa PBM Muatan',
-        ratePerTon: pbmRate,
+        ratePerTon: rkbmPbmRate,
         tonnage,
-        amount: amountOf(tonnage, pbmRate),
+        amount: amountOf(tonnage, rkbmPbmRate),
       },
     );
   } else {
-    lines.push({
-      key: 'barang',
-      label: `PNBP Barang (${base.activity})`,
-      ratePerTon: barangFull,
-      tonnage,
-      amount: amountOf(tonnage, barangFull),
-    });
-    lines.push({
-      key: 'jasaPbm',
-      label: 'PNBP Jasa PBM',
-      ratePerTon: pbmRate,
-      tonnage,
-      amount: amountOf(tonnage, pbmRate),
-    });
+    if (barangFull > 0) {
+      lines.push({
+        key: 'barang',
+        label: `PNBP Barang (${base.activity})`,
+        ratePerTon: barangFull,
+        tonnage,
+        amount: amountOf(tonnage, barangFull),
+      });
+    }
+    if (pbmRate > 0) {
+      lines.push({
+        key: 'jasaPbm',
+        label: 'PNBP Jasa PBM',
+        ratePerTon: pbmRate,
+        tonnage,
+        amount: amountOf(tonnage, pbmRate),
+      });
+    }
     const tier = alatBeratTierFor(tonnage, found.alatBeratTiers);
     if (tier) {
       const percent = found.alatBeratPercent ?? DEFAULT_ALAT_BERAT_PERCENT;

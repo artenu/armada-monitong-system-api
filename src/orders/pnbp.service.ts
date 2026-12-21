@@ -128,6 +128,7 @@ export class PnbpService {
         barangEksporPerTon: finiteOrUndefined(d.barangEksporPerTon),
         barangDomestikPerTon: finiteOrUndefined(d.barangDomestikPerTon),
         pbmPerTon: finiteOrUndefined(d.pbmPerTon),
+        rkbmPbmPerTon: finiteOrUndefined(d.rkbmPbmPerTon),
         alatBeratTiers: alatBeratTiersOf(d.alatBeratTiers),
         alatBeratPercent: finiteOrUndefined(d.alatBeratPercent),
       };

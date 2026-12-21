@@ -174,10 +174,10 @@ describe('quotePnbp', () => {
     }
   });
 
-  it('jetty private (dipilih di order) = gratis', () => {
+  it('jetty private (dipilih di order) = gratis untuk RKBM, PBM tetap bayar', () => {
     const q = quotePnbp(
       {
-        service: PBM,
+        service: RKBM,
         tonnage: 5000,
         pol: 'Jetty BET',
         pod: 'Muara Berau',
@@ -190,6 +190,18 @@ describe('quotePnbp', () => {
       freeReason: 'Jetty Private',
       total: 0,
     });
+    const pbm = quotePnbp(
+      {
+        service: PBM,
+        tonnage: 5000,
+        pol: 'Jetty BET',
+        pod: 'Muara Berau',
+        polJettyType: 'Private',
+      },
+      RATES,
+    );
+    expect(pbm.free).toBe(false);
+    expect(pbm.total).toBe(5000 * 700 + Math.round(5000 * 62.31));
   });
 
   it('jetty milik End User = gratis (CEP <-> Jetty CEP, ADP <-> Jetty ADP)', () => {
@@ -207,6 +219,18 @@ describe('quotePnbp', () => {
     expect(cep).toMatchObject({ free: true, freeJetty: 'Jetty CEP', total: 0 });
     const adp = quotePnbp(
       {
+        service: RKBM,
+        tonnage: 5000,
+        pod: 'Jetty ADP (Kutai Lama)',
+        endUser: 'PT ADP',
+      },
+      RATES,
+      CUSTOMERS,
+    );
+    expect(adp.free).toBe(true);
+    // PBM di jetty milik End User tetap membayar (keputusan 21 Des 2026)
+    const pbmAdp = quotePnbp(
+      {
         service: PBM,
         tonnage: 5000,
         pol: 'Jetty ADP (Kutai Lama)',
@@ -215,7 +239,8 @@ describe('quotePnbp', () => {
       RATES,
       CUSTOMERS,
     );
-    expect(adp.free).toBe(true);
+    expect(pbmAdp).toMatchObject({ free: false, portName: 'Jetty ADP' });
+    expect(pbmAdp.total).toBe(5000 * 350 + Math.round(5000 * 62.31));
   });
 
   it('RKBM hanya melihat POD: POL Jetty CEP -> POD PLTU Paiton tetap berbayar (kasus 5 Des 2026)', () => {
@@ -279,8 +304,18 @@ describe('quotePnbp', () => {
     expect(q.total).toBeGreaterThan(0);
   });
 
-  it('customer BUP (PTB) = gratis', () => {
+  it('customer BUP (PTB) = gratis untuk RKBM, PBM tetap bayar', () => {
     const q = quotePnbp(
+      {
+        service: RKBM,
+        tonnage: 56_500,
+        pod: 'Muara Berau',
+        customer: 'PT BUP PTB',
+      },
+      RATES,
+    );
+    expect(q).toMatchObject({ free: true, freeReason: 'BUP (PTB)', total: 0 });
+    const pbm = quotePnbp(
       {
         service: PBM,
         tonnage: 56_500,
@@ -289,7 +324,60 @@ describe('quotePnbp', () => {
       },
       RATES,
     );
-    expect(q).toMatchObject({ free: true, freeReason: 'BUP (PTB)', total: 0 });
+    expect(pbm.free).toBe(false);
+    expect(pbm.total).toBeGreaterThan(0);
+  });
+
+  it('Muara Berau 21 Des 2026: PBM hanya Jasa PBM 58,94; RKBM tetap 62,31', () => {
+    const berau: PnbpRate[] = [
+      {
+        portName: 'Muara Berau',
+        barangEksporPerTon: 0,
+        barangDomestikPerTon: 0,
+        pbmPerTon: 58.94,
+        rkbmPbmPerTon: 62.31,
+      },
+    ];
+    const pbm = quotePnbp(
+      {
+        service: PBM,
+        tonnage: 7500,
+        pod: 'Muara Berau',
+        activityType: 'Domestik',
+      },
+      berau,
+    );
+    // tarif barang 0 tidak ditampilkan; 7.500 x 58,94 = 442.050
+    expect(pbm.lines.map((l) => [l.key, l.ratePerTon, l.amount])).toEqual([
+      ['jasaPbm', 58.94, 442_050],
+    ]);
+    expect(pnbpFields(pbm)).toMatchObject({
+      pnbpBarangAmount: 0,
+      pnbpJasaPbmAmount: 442_050,
+      totalPnbpReimbursement: 442_050,
+    });
+    const rkbm = quotePnbp(
+      {
+        service: RKBM,
+        tonnage: 7500,
+        pod: 'Muara Berau',
+        activityType: 'Domestik',
+      },
+      berau,
+    );
+    // Sama dengan invoice asli INV AMP PNBP: 2.625.000 + 467.325
+    expect(rkbm.lines.map((l) => [l.key, l.ratePerTon, l.amount])).toEqual([
+      ['barang', 350, 2_625_000],
+      ['jasaPbm', 62.31, 467_325],
+    ]);
+    // Kolom RKBM kosong = pakai tarif PBM
+    const fallback = quotePnbp(
+      { service: RKBM, tonnage: 1000, pod: 'Muara Berau' },
+      [{ ...berau[0], rkbmPbmPerTon: undefined }],
+    );
+    expect(fallback.lines.find((l) => l.key === 'jasaPbm')?.ratePerTon).toBe(
+      58.94,
+    );
   });
 
   it('tonase kosong/negatif dihitung 0', () => {
@@ -478,7 +566,10 @@ describe('PNBP Jasa Alat Berat = tabel harga sewa x 20% (PBM Muara Jawa, 8 Des 2
       expect(pnbpFields(berau).pnbpAlatBeratAmount).toBe(0);
     }
     expect(alatBerat(0)).toBeUndefined();
-    expect(pbm(20_000, { polJettyType: 'Private' }).total).toBe(0);
+    // PBM tidak pernah gratis: jetty private tetap kena alat berat (21 Des 2026)
+    expect(
+      pbm(20_000, { polJettyType: 'Private' }).lines.map((l) => l.key),
+    ).toEqual(['barang', 'jasaPbm', 'alatBerat']);
   });
 
   it('alatBeratTierFor mengabaikan baris tidak lengkap', () => {

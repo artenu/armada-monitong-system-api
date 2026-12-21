@@ -158,6 +158,10 @@ export class PnbpRateResponseDto {
   @ApiPropertyOptional({ type: Number, example: 62.31 })
   pbmPerTon?: number;
 
+  /** RKBM: tarif PNBP Jasa PBM Muatan per MT; kosong = pakai pbmPerTon */
+  @ApiPropertyOptional({ type: Number, example: 62.31 })
+  rkbmPbmPerTon?: number;
+
   @ApiPropertyOptional({ type: Number, example: 20 })
   alatBeratPercent?: number;
 
