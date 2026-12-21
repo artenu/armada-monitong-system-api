@@ -128,6 +128,17 @@ export class PnbpRateCoreDto {
   @Min(0)
   barangDomestikPerTon?: number;
 
+  @IsOptional()
+  @IsNumber({}, { message: 'Tarif harus berupa angka' })
+  @Min(0)
+  pbmPerTon?: number;
+
+  /** RKBM: tarif PNBP Jasa PBM Muatan per MT; kosong = pakai pbmPerTon */
+  @IsOptional()
+  @IsNumber({}, { message: 'Tarif Jasa PBM Muatan (RKBM) harus berupa angka' })
+  @Min(0)
+  rkbmPbmPerTon?: number;
+
   /** PNBP Jasa Alat Berat (PBM) = harga sewa tier x persen ini */
   @IsOptional()
   @IsNumber({}, { message: 'Persentase alat berat harus berupa angka' })
